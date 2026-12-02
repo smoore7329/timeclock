@@ -1126,7 +1126,7 @@ function renderArchiveClasses(){
 
 // ========== SITE HOURS (project-to-date and by month: labor / management / subs) ==========
 // Management = these class codes (same list the budget tracker's payroll split uses). Salaried = flat 40 a week.
-const SH_MGMT = ['PMNG','MEPM','ELPM','MGMT','SSUP','SAFE','QCQC'];
+const SH_MGMT = ['PMNG','MEPM','ELPM','MGMT','SSUP','SAFE','QCQC','ELSP'];   // managers + electrical foreman (CTSU/MESU/MHSU are working foremen = labor)
 const SH_GROUPS = [['labor','Labor','#2c6f9e'], ['mgmt','Management','#b7791f'], ['subs','Subs','#7a5ab8']];
 let SH = null, SH_SITE = null;
 $('shMgmtCodes').textContent = SH_MGMT.join(', ');
