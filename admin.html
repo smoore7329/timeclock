@@ -79,7 +79,7 @@
 <header class="top">
   <span class="brand">AIME · Time Clock</span>
   <nav id="nav" class="hidden">
-    <button data-v="review" class="on">Review</button><button data-v="headcount">Headcount</button><button data-v="employees">Employees</button><button data-v="sites">Sites</button><button data-v="users" id="navUsers">Users</button><button data-v="archive">Archive</button><button data-v="billing" id="navBill" class="hidden">Billing</button><button data-v="audit">Audit log</button>
+    <button data-v="review" class="on">Review</button><button data-v="headcount">Headcount</button><button data-v="hours">Site Hours</button><button data-v="employees">Employees</button><button data-v="sites">Sites</button><button data-v="users" id="navUsers">Users</button><button data-v="archive">Archive</button><button data-v="billing" id="navBill" class="hidden">Billing</button><button data-v="audit">Audit log</button>
   </nav>
   <span class="who" id="whoami"></span>
   <button class="btn ghost sm hidden" id="btnPw">Change password</button><button class="btn ghost sm hidden" id="btnOut">Sign out</button>
@@ -149,6 +149,24 @@
       <div class="card"><h2 id="hcTitle">On site</h2><div class="tableWrap"><table id="hcTable"></table></div></div>
       <div class="card hidden" id="hcGoneCard"><h2>Not counted — still punched in long after their shift</h2><div class="note" style="margin-bottom:8px">Punched in, never punched out, and more than 2 hours past their scheduled end. Most likely a missed punch-out, but check if unsure.</div><div class="tableWrap"><table id="hcGone"></table></div></div>
       <div class="card"><h3>Tablets — most recent punch received</h3><div id="hcDev" class="note"></div></div>
+    </div>
+  </div>
+
+  <!-- SITE HOURS -->
+  <div id="v-hours" class="view hidden">
+    <div class="card"><div class="row">
+      <label class="f">Site<select id="shSite"></select></label>
+      <label class="f">Project start<input type="date" id="shFrom"></label>
+      <label class="f">Through<input type="date" id="shTo"></label>
+      <button class="btn" id="shLoad">Load</button>
+      <button class="btn ghost" id="shSave">Save as project start</button>
+      <button class="btn ghost" id="shExport" disabled>Download Excel</button></div>
+      <div class="note" style="margin-top:6px">Hours at this site from the project start, live (open weeks included). Hours worked = punched time + paid breaks + adjustments, put on the day they were worked, so a pay week that crosses a month end is split between the months. OT is the part of those hours past 40 in the pay week (actual hours, not 1.5&times;). PTO and guaranteed top-ups are in their own column and not in the totals. <b>Management</b> = class codes <span id="shMgmtCodes" class="code"></span>; salaried people count a flat 40 hrs (8 a day Mon&ndash;Fri) for each week they punched in here. <b>Subs</b> = pay type Sub. Everyone else, including people with no class set, is <b>Labor</b>. Blank start date = the site's first punch.</div></div>
+    <div id="shBody" class="hidden">
+      <div class="kpi" id="shKpi"></div>
+      <div class="card"><h2 id="shTitle">By month</h2><div id="shChart"></div><div class="tableWrap"><table id="shMonth"></table></div></div>
+      <div class="card"><h2>By week</h2><div class="tableWrap"><table id="shWeek"></table></div></div>
+      <div class="card"><h2>People</h2><div class="note" style="margin-bottom:8px">Everyone counted, with the group they fall in. If someone is in the wrong group, fix their class on the Employees tab and load again.</div><div class="tableWrap"><table id="shPeople"></table></div></div>
     </div>
   </div>
 
@@ -497,7 +515,7 @@ async function loadRefs(){
   const opts = mySites().map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
   $('rvSite').innerHTML = opts; $('eSite').innerHTML = '<option value="">— unassigned —</option>' + opts; $('uSites').innerHTML = sites.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
   $('arSite').innerHTML = (mySites().length > 1 ? '<option value="">All my sites</option>' : '') + opts;
-  $('hcSite').innerHTML = opts; $('biSite').innerHTML = opts; $('biPSite').innerHTML = sites.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  $('hcSite').innerHTML = opts; $('shSite').innerHTML = opts; $('biSite').innerHTML = opts; $('biPSite').innerHTML = sites.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
   $('biRSite').innerHTML = '<option value="">All sites (default)</option>' + sites.map(s => `<option value="${s.id}">Only ${esc(s.name)}</option>`).join('');
   const keepS = $('eSiteF').value || lsGet('eSiteF');
   $('eSiteF').innerHTML = `<option value="">${isAdmin() ? 'All sites' : 'All my sites'}</option>` + opts + '<option value="none">— unassigned —</option>';
@@ -518,7 +536,7 @@ $('eSite').onchange = () => fillSched($('eSched'), $('eSite').value);
 $('ePay').onchange = () => $('eCoWrap').classList.toggle('hidden', $('ePay').value !== 'sub');
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => showView(b.dataset.v));
 function showView(v){ document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); document.querySelectorAll('.view').forEach(x => x.classList.toggle('hidden', x.id !== 'v-' + v));
-  if (v !== 'billing' && BI_UNLOCKED) biLock(); if (v === 'billing') biShow(); if (v === 'headcount') loadHeadcount();
+  if (v !== 'billing' && BI_UNLOCKED) biLock(); if (v === 'billing') biShow(); if (v === 'headcount') loadHeadcount(); if (v === 'hours') shInit();
   if (v === 'employees') renderEmployees(); if (v === 'sites') renderSites(); if (v === 'users') renderUsers(); if (v === 'audit') loadAudit(); if (v === 'archive') loadArchive(); }  // always refresh: other reviewers may have made changes since the tab was last opened
 
 // ========== REVIEW ==========
@@ -572,7 +590,7 @@ async function computeWeekFor(site, dateVal){
     // inactive people only appear if they actually punched (or had time added) this week
     if (r.emp.active === false) return worked;
     return worked || r.week.total > 0 || r.emp.site_id === site.id; });
-  return { site, ws, days, rows, punches: payPunches, close: (closes || []).find(c => !c.reopened_at) || null, closeHist: closes || [] };
+  return { site, ws, days, rows, punches: payPunches, allPunches: punches, people, close: (closes || []).find(c => !c.reopened_at) || null, closeHist: closes || [] };
 }
 function renderWeek(){
   const { site, ws, rows } = RV; const tot = k => Rules.round2(rows.reduce((a, r) => a + (r.week[k]||0), 0));
@@ -1105,6 +1123,138 @@ function renderArchiveClasses(){
   const desc = code => (classes.find(c => c.code === code) || {}).description || '';
   $('arClassTable').innerHTML = `<tr><th>Class</th><th></th><th class="n">People</th><th class="n">Regular</th><th class="n">OT</th><th class="n">PTO</th><th class="n">Total paid</th></tr>` + list.map(x => `<tr><td>${x.cls ? `<span class="code">${esc(x.cls)}</span>` : '<span class="note">— not set —</span>'}</td><td class="note">${esc(desc(x.cls))}</td><td class="n">${x.people.size}</td><td class="n">${Rules.round2(x.reg)}</td><td class="n">${Rules.round2(x.ot) || '-'}</td><td class="n">${Rules.round2(x.pto) || '-'}</td><td class="n"><b>${Rules.round2(x.total)}</b></td></tr>`).join('') || '<tr><td class="note">Nothing yet.</td></tr>';
 }
+
+// ========== SITE HOURS (project-to-date and by month: labor / management / subs) ==========
+// Management = these class codes (same list the budget tracker's payroll split uses). Salaried = flat 40 a week.
+const SH_MGMT = ['PMNG','MEPM','ELPM','MGMT','SSUP','SAFE','QCQC'];
+const SH_GROUPS = [['labor','Labor','#2c6f9e'], ['mgmt','Management','#b7791f'], ['subs','Subs','#7a5ab8']];
+let SH = null, SH_SITE = null;
+$('shMgmtCodes').textContent = SH_MGMT.join(', ');
+$('shLoad').onclick = loadSiteHours;
+$('shSite').onchange = () => { SH_SITE = null; shInit(); };
+function shInit(){
+  const site = siteById($('shSite').value); if (!site || SH_SITE === site.id) return;
+  SH_SITE = site.id; SH = null;
+  $('shFrom').value = site.hours_start || ''; $('shTo').value = isoDay(new Date());
+  $('shBody').classList.add('hidden'); $('shExport').disabled = true;
+  $('shSave').classList.toggle('hidden', !(isAdmin() || me.role === 'supervisor'));
+}
+$('shSave').onclick = async () => {
+  const site = siteById($('shSite').value), v = $('shFrom').value || null; if (!site) return;
+  const { error } = await sb.from('sites').update({ hours_start: v }).eq('id', site.id);
+  if (error){ toast(/hours_start/.test(error.message) ? 'Run schema_patch_site_hours.sql in Supabase first — ' + error.message : error.message, 7000); return; }
+  await audit('site_settings', site.id, { hours_start: site.hours_start || null }, { hours_start: v }, 'Site Hours project start');
+  site.hours_start = v; toast(v ? `Project start for ${site.name} saved: ${v}` : 'Project start cleared (uses the first punch)');
+};
+const shMonthName = k => { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 15)).toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+const shBlank = () => ({ labor: 0, mgmt: 0, subs: 0, ot: 0, ptoGuar: 0, people: new Set() });
+const shTot = b => Rules.round2(b.labor + b.mgmt + b.subs);
+const shGroupOf = e => isSub(e) ? 'subs' : (e.pay_type === 'salary' || SH_MGMT.includes(clsCode(e.class_id))) ? 'mgmt' : 'labor';
+async function loadSiteHours(){
+  const site = siteById($('shSite').value); if (!site){ toast('Pick a site'); return; }
+  let from = $('shFrom').value; const to = $('shTo').value || isoDay(new Date());
+  if (!from){
+    const { data, error } = await sb.from('punches').select('ts').eq('site_id', site.id).order('ts').limit(1);
+    if (error){ toast(error.message); return; }
+    if (!data || !data.length){ toast('No punches at this site yet.'); return; }
+    from = Rules.dayKey(data[0].ts, site.timezone); $('shFrom').value = from;
+  }
+  if (from > to){ toast('The project start must be on or before the Through date.'); return; }
+  const weeks = []; for (let ws = Rules.weekStartOf(from); ws <= to; ws = Rules.addDays(ws, 7)) weeks.push(ws);
+  if (weeks.length > 260){ toast('That range is over 5 years — pick a later start.'); return; }
+  const btn = $('shLoad'); btn.disabled = true; $('shExport').disabled = true;
+  const res = new Array(weeks.length); let done = 0, next = 0;
+  try {
+    // a few weeks at a time so a long project loads quickly without flooding the database
+    const worker = async () => { while (next < weeks.length){ const i = next++; res[i] = await shWeek(site, weeks[i], from, to); btn.textContent = `Loading ${++done} / ${weeks.length} weeks…`; } };
+    await Promise.all([...Array(Math.min(4, weeks.length))].map(worker));
+  } catch (e) { toast(e.message, 8000); return; }
+  finally { btn.disabled = false; btn.textContent = 'Load'; }
+  // roll the per-day entries up into months, weeks and people
+  const months = new Map(), wk = new Map(), people = new Map(), tot = shBlank();
+  res.forEach(r => r.entries.forEach(x => {
+    const mk = x.d.slice(0, 7); if (!months.has(mk)) months.set(mk, shBlank()); if (!wk.has(r.ws)) wk.set(r.ws, Object.assign(shBlank(), { closed: r.closed }));
+    for (const b of [months.get(mk), wk.get(r.ws), tot]){ b[x.g] += x.h; b.ot += x.ot; b.ptoGuar += x.pg; if (x.h > 0) b.people.add(x.e.id); }
+    const p = people.get(x.e.id) || { e: x.e, g: x.g, h: 0, ot: 0, pg: 0, weeks: new Set(), first: x.d, last: x.d };
+    p.h += x.h; p.ot += x.ot; p.pg += x.pg; if (x.h > 0 || x.pg > 0) p.weeks.add(r.ws); if (x.d < p.first) p.first = x.d; if (x.d > p.last) p.last = x.d; people.set(x.e.id, p);
+  }));
+  SH = { site, from, to, months: [...months.entries()].sort(), weeks: [...wk.entries()].sort(), people: [...people.values()].filter(p => p.h > 0 || p.pg > 0), tot };
+  renderSiteHours(); $('shBody').classList.remove('hidden'); $('shExport').disabled = false;
+}
+// one pay week: per-person, per-day entries {e, g, d, h, ot, pg} for days inside [from, to]
+async function shWeek(site, ws, from, to){
+  const W = await computeWeekFor(site, ws), entries = [], inRange = d => d >= from && d <= to;
+  W.rows.forEach(r => {
+    if (r.emp.pay_type === 'salary') return;   // salaried handled below
+    const g = shGroupOf(r.emp); let cum = 0;
+    r.days.forEach(d => {
+      const h = d.paid || 0, before = Math.max(0, cum - 40); cum += h; const ot = Math.max(0, cum - 40) - before;   // OT lands on the days that pass 40
+      const pg = (d.pto || 0) + (d.guar || 0);
+      if (inRange(d.dateKey) && (h || pg)) entries.push({ e: r.emp, g, d: d.dateKey, h, ot, pg });
+    });
+  });
+  // salaried: 40 a week (8 a day Mon–Fri) at the site where they punched in on the most days that week (ties: their assigned site)
+  const salIds = [...new Set(W.allPunches.map(p => p.employee_id))].filter(id => (W.people.find(e => e.id === id) || {}).pay_type === 'salary');
+  if (salIds.length){
+    const fromTs = Rules.zoned(Rules.addDays(ws, -1), '00:00', site.timezone).toISOString(), toTs = Rules.zoned(Rules.addDays(ws, 8), '00:00', site.timezone).toISOString();
+    const { data, error } = await fetchAll(() => sb.from('punches').select('id,employee_id,site_id,ts').in('employee_id', salIds).gte('ts', fromTs).lt('ts', toTs).order('ts').order('id'));
+    if (error) throw new Error(error.message);
+    const weekDays = W.days.slice(0, 5);
+    salIds.forEach(id => {
+      const e = W.people.find(x => x.id === id), bySite = new Map();
+      (data || []).filter(p => p.employee_id === id).forEach(p => { const s = siteById(p.site_id), dk = Rules.dayKey(p.ts, (s || site).timezone); if (!W.days.includes(dk)) return; if (!bySite.has(p.site_id)) bySite.set(p.site_id, new Set()); bySite.get(p.site_id).add(dk); });
+      const best = Math.max(0, ...[...bySite.values()].map(x => x.size)); if (!best) return;
+      const tied = [...bySite.keys()].filter(k => bySite.get(k).size === best).sort();
+      const home = tied.includes(e.site_id) ? e.site_id : tied[0];
+      if (home !== site.id) return;
+      weekDays.forEach(dk => { if (inRange(dk)) entries.push({ e, g: 'mgmt', d: dk, h: 8, ot: 0, pg: 0 }); });
+    });
+  }
+  return { ws, entries, closed: !!W.close };
+}
+function renderSiteHours(){
+  const { site, from, to, months, weeks, people, tot } = SH, f = x => Rules.round2(x).toLocaleString('en-US');
+  const noCls = Rules.round2(people.filter(p => p.g === 'labor' && !clsCode(p.e.class_id)).reduce((a, p) => a + p.h, 0));
+  $('shTitle').textContent = `${site.name} — by month (${from} to ${to})`;
+  $('shKpi').innerHTML = `<div><b>${f(shTot(tot))}</b><span>total hours worked</span></div><div><b>${f(tot.labor)}</b><span>labor hrs</span></div><div><b>${f(tot.mgmt)}</b><span>management hrs</span></div><div><b>${f(tot.subs)}</b><span>sub hrs</span></div><div><b>${f(tot.ot)}</b><span>OT hrs (in the total)</span></div><div><b>${f(tot.ptoGuar)}</b><span>PTO / guaranteed top-up hrs (not in total)</span></div><div><b>${tot.people.size}</b><span>people</span></div>`;
+  // stacked bar chart, one bar per month
+  const max = Math.max(1, ...months.map(([, b]) => shTot(b)));
+  $('shChart').innerHTML = `<div style="display:flex;gap:14px;font-size:13px;margin-bottom:6px">${SH_GROUPS.map(([, n, c]) => `<span><span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${c};vertical-align:-1px"></span> ${n}</span>`).join('')}</div>
+    <div style="display:flex;align-items:flex-end;gap:10px;height:200px;border-bottom:1px solid var(--line);padding-top:18px;overflow-x:auto">${months.map(([k, b]) => `<div style="flex:1;min-width:46px;max-width:110px;display:flex;flex-direction:column;justify-content:flex-end;height:100%;align-items:stretch" title="${shMonthName(k)}: ${f(shTot(b))} hrs">
+      <div style="text-align:center;font-size:12px;font-weight:700;margin-bottom:2px">${f(shTot(b))}</div>
+      ${[...SH_GROUPS].reverse().map(([g, n, c]) => b[g] > 0 ? `<div style="background:${c};height:${(b[g] / max * 170).toFixed(1)}px" title="${n}: ${f(b[g])} hrs"></div>` : '').join('')}</div>`).join('')}</div>
+    <div style="display:flex;gap:10px;font-size:12px;color:var(--muted);margin:4px 0 12px;overflow-x:auto">${months.map(([k]) => `<div style="flex:1;min-width:46px;max-width:110px;text-align:center">${shMonthName(k)}</div>`).join('')}</div>`;
+  const head = first => `<tr><th>${first}</th><th class="n">Labor</th><th class="n">Management</th><th class="n">Subs</th><th class="n">Total</th><th class="n">OT</th><th class="n">PTO / Guar top-up</th><th class="n">Running total</th></tr>`;
+  const line = (label, b, run) => `<td class="n">${f(b.labor)}</td><td class="n">${f(b.mgmt)}</td><td class="n">${f(b.subs)}</td><td class="n"><b>${f(shTot(b))}</b></td><td class="n">${b.ot ? f(b.ot) : '-'}</td><td class="n">${b.ptoGuar ? f(b.ptoGuar) : '-'}</td><td class="n">${f(run)}</td>`;
+  let run = 0;
+  $('shMonth').innerHTML = head('Month') + months.map(([k, b]) => { run += shTot(b); const part = k === from.slice(0, 7) && from.slice(8) !== '01' ? ` <span class="note">from ${from.slice(5)}</span>` : k === to.slice(0, 7) ? ` <span class="note">through ${to.slice(5)}</span>` : '';
+    return `<tr><td><b>${shMonthName(k)}</b>${part}</td>${line(k, b, run)}</tr>`; }).join('') + `<tr><th>Total</th>${line('', tot, shTot(tot)).replace(/<td/g, '<th').replace(/td>/g, 'th>')}</tr>`;
+  run = 0;
+  $('shWeek').innerHTML = head('Week of') + weeks.map(([ws, b]) => { run += shTot(b); return `<tr><td style="white-space:nowrap"><b>${ws}</b> ${b.closed ? '<span class="badge closed">closed</span>' : '<span class="badge">open</span>'}</td>${line(ws, b, run)}</tr>`; }).join('');
+  const gName = g => SH_GROUPS.find(x => x[0] === g)[1], order = { mgmt: 0, labor: 1, subs: 2 };
+  const ppl = [...people].sort((a, b) => order[a.g] - order[b.g] || b.h - a.h);
+  $('shPeople').innerHTML = `<tr><th>Group</th><th>Employee</th><th>Class</th><th>Pay</th><th class="n">Weeks</th><th class="n">Hours</th><th class="n">OT</th><th class="n">PTO / Guar</th><th>First / last day</th></tr>` + ppl.map(p => `<tr><td>${gName(p.g)}</td><td><b>${esc(p.e.name)}</b> <span class="note">#${esc(p.e.code || '')}</span>${subBadge(p.e)}</td><td class="code">${esc(clsCode(p.e.class_id)) || '<span class="note">—</span>'}</td><td>${p.e.pay_type === 'salary' ? '<span class="badge">salary · 40/wk</span>' : esc(p.e.pay_type)}</td><td class="n">${p.weeks.size}</td><td class="n">${f(p.h)}</td><td class="n">${p.ot ? f(p.ot) : '-'}</td><td class="n">${p.pg ? f(p.pg) : '-'}</td><td class="note" style="white-space:nowrap">${p.first} – ${p.last}</td></tr>`).join('') +
+    (noCls ? `<tr><td colspan="9" class="note">${f(noCls)} labor hrs are from people with no class set.</td></tr>` : '');
+}
+$('shExport').onclick = async () => {
+  if (!SH) return;
+  const { site, from, to, months, weeks, people, tot } = SH, r2 = Rules.round2;
+  const wb = new ExcelJS.Workbook(); wb.creator = 'AIME Time Clock';
+  const cols = ['Labor Hrs', 'Management Hrs', 'Sub Hrs', 'Total Hrs', 'OT Hrs (in total)', 'PTO / Guaranteed Top-up Hrs (not in total)', 'Running Total Hrs'];
+  const vals = (b, run) => [r2(b.labor), r2(b.mgmt), r2(b.subs), shTot(b), r2(b.ot), r2(b.ptoGuar), r2(run)];
+  let run = 0;
+  const m = [['Month', ...cols], ...months.map(([k, b]) => { run += shTot(b); return [shMonthName(k), ...vals(b, run)]; }), ['TOTAL', ...vals(tot, shTot(tot))]];
+  const sh1 = addTable(wb, 'By month', m); sh1.getRow(m.length).font = { bold: true };
+  sh1.addRow([]); [`${site.name} — hours from ${from} to ${to}. Exported ${new Date().toLocaleString('en-US')} by ${me.display_name}.`, `Management = class codes ${SH_MGMT.join(', ')} plus salaried (flat 40 hrs a week, 8 a day Mon-Fri). Subs = pay type Sub. Everyone else is Labor.`, 'Hours = punched time + paid breaks + adjustments, on the day worked. OT = hours past 40 in the pay week (actual hours, part of the total).']
+    .forEach(t => { const rr = sh1.addRow([t]); rr.font = { color: { argb: 'FF7F7F7F' }, size: 10 }; });
+  run = 0;
+  addTable(wb, 'By week', [['Week of', 'Status', ...cols], ...weeks.map(([ws, b]) => { run += shTot(b); return [ws, b.closed ? 'Closed' : 'Open', ...vals(b, run)]; })]);
+  const gName = g => SH_GROUPS.find(x => x[0] === g)[1];
+  addTable(wb, 'People', [['Group', 'Employee', 'Emp #', 'Class', 'Pay type', 'Company (subs)', 'Weeks', 'Hours', 'OT Hrs', 'PTO / Guar Hrs', 'First day', 'Last day'],
+    ...[...people].sort((a, b) => a.g.localeCompare(b.g) || b.h - a.h).map(p => [gName(p.g), p.e.name, p.e.code || '', clsCode(p.e.class_id), p.e.pay_type, coOf(p.e), p.weeks.size, r2(p.h), r2(p.ot), r2(p.pg), p.first, p.last])]);
+  const buf = await wb.xlsx.writeBuffer();
+  saveBlob(new Blob([buf], { type: XLSX_TYPE }), `${site.name.replace(/\W+/g, '_')}_Site_Hours_${from}_to_${to}.xlsx`);
+};
 
 // ========== HEADCOUNT (who is at a site right now — emergency roll call) ==========
 let HC = null;
