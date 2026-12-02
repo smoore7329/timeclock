@@ -162,7 +162,7 @@
       <button class="btn" id="shLoad">Load</button>
       <button class="btn ghost" id="shSave">Save as project start</button>
       <button class="btn ghost" id="shExport" disabled>Download Excel</button></div>
-      <div class="note" style="margin-top:6px">Hours at this site from the project start, live (open weeks included). Hours worked = punched time + paid breaks + adjustments, put on the day they were worked, so a pay week that crosses a month end is split between the months. Overtime is included at actual hours (not 1.5&times;), and so are PTO/holiday and guaranteed top-up hours. <b>Management</b> = class codes <span id="shMgmtCodes" class="code"></span>; salaried people count a flat 40 hrs (8 a day Mon&ndash;Fri) for each week they punched in here. <b>Subs</b> = pay type Sub. Everyone else, including people with no class set, is <b>Labor</b>. Blank start date = the site's first punch.<br><b>Trade view:</b> Electrical = ELEC, ELSP, ELPM · Mechanical = MECH, MESU, MEPM · Controls = CTRL, CTSU · Material = MTRL, MHSU · Subs in one column. General site management (PMNG, MGMT, SSUP, SAFE, QCQC, and salaried people without a trade code) is split across the trades by each week's trade hours. People with no class code count as Mechanical until they are classed. <span class="badge">Site Hours v5</span></div></div>
+      <div class="note" style="margin-top:6px">Hours at this site from the project start, live (open weeks included). Hours worked = punched time + paid breaks + adjustments, put on the day they were worked, so a pay week that crosses a month end is split between the months. Overtime is included at actual hours (not 1.5&times;), and so are PTO/holiday and guaranteed top-up hours. <b>Management</b> = class codes <span id="shMgmtCodes" class="code"></span>; salaried people count a flat 40 hrs (8 a day Mon&ndash;Fri) for each week they punched in here. <b>Subs</b> = pay type Sub. Everyone else, including people with no class set, is <b>Labor</b>. Blank start date = the site's first punch.<br><b>Trade view:</b> Electrical = ELEC, ELSP, ELPM · Mechanical = MECH, MESU, MEPM · Controls = CTRL, CTSU · Material = MTRL, MHSU · Subs in one column. General site management (PMNG, MGMT, SSUP, SAFE, QCQC, and salaried people without a trade code) is split across the trades by each week's trade hours. People with no class code count as Mechanical until they are classed. <span class="badge">Site Hours v6</span></div></div>
     <div id="shBody" class="hidden">
       <div class="kpi" id="shKpi"></div>
       <div class="card"><h2 id="shTitle">By month</h2><div id="shChart"></div><div class="tableWrap"><table id="shMonth"></table></div></div>
@@ -558,15 +558,17 @@ async function loadWeek(){
 async function fetchAll(build){
   const out = []; for (let i = 0; ; i += 1000){ const { data, error } = await build().range(i, i + 999); if (error) return { data: null, error }; out.push(...data); if (data.length < 1000) return { data: out, error: null }; }
 }
+// punch columns without the snapshot photo / face data: enough for the pay rules (Site Hours uses this; photos made a week ~10 MB)
+const PUNCH_LEAN = 'id,employee_id,site_id,type,ts,method,flag,reviewed,device_id,created_at';
 // loads and runs the rules for one site-week; used by Review and Billing
-async function computeWeekFor(site, dateVal){
+async function computeWeekFor(site, dateVal, opts = {}){
   if (!dateVal) throw new Error('Pick a date in the week.');
   const ws = Rules.weekStartOf(dateVal), days = [...Array(7)].map((_, i) => Rules.addDays(ws, i));
   const from = Rules.zoned(Rules.addDays(ws, -1), '00:00', site.timezone).toISOString(), to = Rules.zoned(Rules.addDays(ws, 8), '00:00', site.timezone).toISOString();
   const EMP_COLS = 'id,code,name,pay_type,active,site_id,schedule_id,class_id,company';
   const [{ data: emps, error: eErr }, { data: punches, error }, { data: adjs }, { data: closes, error: cErr }] = await Promise.all([
     sb.from('employees').select(EMP_COLS).eq('site_id', site.id),
-    fetchAll(() => sb.from('punches').select('*').eq('site_id', site.id).gte('ts', from).lt('ts', to).order('ts').order('id')),
+    fetchAll(() => sb.from('punches').select(opts.lean ? PUNCH_LEAN : '*').eq('site_id', site.id).gte('ts', from).lt('ts', to).order('ts').order('id')),
     fetchAll(() => sb.from('day_adjustments').select('*').gte('work_date', ws).lte('work_date', days[6]).order('employee_id').order('work_date')),
     isForeman() ? sb.rpc('crew_week_close', { p_site: site.id, p_ws: ws }) : sb.from('week_closes').select('*').eq('site_id', site.id).eq('week_start', ws).order('closed_at', { ascending: false }) ]);
   const err1 = error || eErr || cErr; if (err1) throw new Error(/company/.test(err1.message) ? 'Run schema_patch6.sql in Supabase first — ' + err1.message : /class_id|week_closes/.test(err1.message) ? 'Run schema_patch5.sql in Supabase first — ' + err1.message : err1.message);
@@ -1179,7 +1181,7 @@ async function loadSiteHours(){
   try {
     // a few weeks at a time so a long project loads quickly without flooding the database
     const worker = async () => { while (next < weeks.length){ const i = next++; res[i] = await shWeek(site, weeks[i], from, to); btn.textContent = `Loading ${++done} / ${weeks.length} weeks…`; } };
-    await Promise.all([...Array(Math.min(4, weeks.length))].map(worker));
+    await Promise.all([...Array(Math.min(3, weeks.length))].map(worker));
   } catch (e) { toast(e.message, 8000); return; }
   finally { btn.disabled = false; btn.textContent = 'Load'; }
   // general-management share per trade: that week's trade hours; a week with none uses the whole range's; none at all = Mechanical
@@ -1205,7 +1207,7 @@ async function loadSiteHours(){
 }
 // one pay week: per-person, per-day entries {e, g (role group), t (trade), d, h, ot} for days inside [from, to]
 async function shWeek(site, ws, from, to){
-  const W = await computeWeekFor(site, ws), entries = [], inRange = d => d >= from && d <= to;
+  const W = await computeWeekFor(site, ws, { lean: true }), entries = [], inRange = d => d >= from && d <= to;
   W.rows.forEach(r => {
     if (r.emp.pay_type === 'salary') return;   // salaried handled below
     const g = shGroupOf(r.emp), t = shTradeOf(r.emp); let cum = 0;
