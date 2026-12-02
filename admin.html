@@ -161,7 +161,7 @@
       <button class="btn" id="shLoad">Load</button>
       <button class="btn ghost" id="shSave">Save as project start</button>
       <button class="btn ghost" id="shExport" disabled>Download Excel</button></div>
-      <div class="note" style="margin-top:6px">Hours at this site from the project start, live (open weeks included). Hours worked = punched time + paid breaks + adjustments, put on the day they were worked, so a pay week that crosses a month end is split between the months. OT is the part of those hours past 40 in the pay week (actual hours, not 1.5&times;). PTO and guaranteed top-ups are in their own column and not in the totals. <b>Management</b> = class codes <span id="shMgmtCodes" class="code"></span>; salaried people count a flat 40 hrs (8 a day Mon&ndash;Fri) for each week they punched in here. <b>Subs</b> = pay type Sub. Everyone else, including people with no class set, is <b>Labor</b>. Blank start date = the site's first punch.</div></div>
+      <div class="note" style="margin-top:6px">Hours at this site from the project start, live (open weeks included). Hours worked = punched time + paid breaks + adjustments, put on the day they were worked, so a pay week that crosses a month end is split between the months. Overtime is included at actual hours (not 1.5&times;), and so are PTO/holiday and guaranteed top-up hours. <b>Management</b> = class codes <span id="shMgmtCodes" class="code"></span>; salaried people count a flat 40 hrs (8 a day Mon&ndash;Fri) for each week they punched in here. <b>Subs</b> = pay type Sub. Everyone else, including people with no class set, is <b>Labor</b>. Blank start date = the site's first punch.</div></div>
     <div id="shBody" class="hidden">
       <div class="kpi" id="shKpi"></div>
       <div class="card"><h2 id="shTitle">By month</h2><div id="shChart"></div><div class="tableWrap"><table id="shMonth"></table></div></div>
@@ -1190,7 +1190,7 @@ async function shWeek(site, ws, from, to){
     r.days.forEach(d => {
       const h = d.paid || 0, before = Math.max(0, cum - 40); cum += h; const ot = Math.max(0, cum - 40) - before;   // OT lands on the days that pass 40
       const pg = (d.pto || 0) + (d.guar || 0);
-      if (inRange(d.dateKey) && (h || pg)) entries.push({ e: r.emp, g, d: d.dateKey, h, ot, pg });
+      if (inRange(d.dateKey) && (h || pg)) entries.push({ e: r.emp, g, d: d.dateKey, h: h + pg, ot, pg });   // PTO / guaranteed top-up counted in the hours
     });
   });
   // salaried: 40 a week (8 a day Mon–Fri) at the site where they punched in on the most days that week (ties: their assigned site)
@@ -1216,7 +1216,7 @@ function renderSiteHours(){
   const { site, from, to, months, weeks, people, tot } = SH, f = x => Rules.round2(x).toLocaleString('en-US');
   const noCls = Rules.round2(people.filter(p => p.g === 'labor' && !clsCode(p.e.class_id)).reduce((a, p) => a + p.h, 0));
   $('shTitle').textContent = `${site.name} — by month (${from} to ${to})`;
-  $('shKpi').innerHTML = `<div><b>${f(shTot(tot))}</b><span>total hours worked</span></div><div><b>${f(tot.labor)}</b><span>labor hrs</span></div><div><b>${f(tot.mgmt)}</b><span>management hrs</span></div><div><b>${f(tot.subs)}</b><span>sub hrs</span></div><div><b>${f(tot.ot)}</b><span>OT hrs (in the total)</span></div><div><b>${f(tot.ptoGuar)}</b><span>PTO / guaranteed top-up hrs (not in total)</span></div><div><b>${tot.people.size}</b><span>people</span></div>`;
+  $('shKpi').innerHTML = `<div><b>${f(shTot(tot))}</b><span>total paid hours</span></div><div><b>${f(tot.labor)}</b><span>labor hrs</span></div><div><b>${f(tot.mgmt)}</b><span>management hrs</span></div><div><b>${f(tot.subs)}</b><span>sub hrs</span></div><div><b>${tot.people.size}</b><span>people</span></div>`;
   // stacked bar chart, one bar per month
   const max = Math.max(1, ...months.map(([, b]) => shTot(b)));
   $('shChart').innerHTML = `<div style="display:flex;gap:14px;font-size:13px;margin-bottom:6px">${SH_GROUPS.map(([, n, c]) => `<span><span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${c};vertical-align:-1px"></span> ${n}</span>`).join('')}</div>
@@ -1224,8 +1224,8 @@ function renderSiteHours(){
       <div style="text-align:center;font-size:12px;font-weight:700;margin-bottom:2px">${f(shTot(b))}</div>
       ${[...SH_GROUPS].reverse().map(([g, n, c]) => b[g] > 0 ? `<div style="background:${c};height:${(b[g] / max * 170).toFixed(1)}px" title="${n}: ${f(b[g])} hrs"></div>` : '').join('')}</div>`).join('')}</div>
     <div style="display:flex;gap:10px;font-size:12px;color:var(--muted);margin:4px 0 12px;overflow-x:auto">${months.map(([k]) => `<div style="flex:1;min-width:46px;max-width:110px;text-align:center">${shMonthName(k)}</div>`).join('')}</div>`;
-  const head = first => `<tr><th>${first}</th><th class="n">Labor</th><th class="n">Management</th><th class="n">Subs</th><th class="n">Total</th><th class="n">OT</th><th class="n">PTO / Guar top-up</th><th class="n">Running total</th></tr>`;
-  const line = (label, b, run) => `<td class="n">${f(b.labor)}</td><td class="n">${f(b.mgmt)}</td><td class="n">${f(b.subs)}</td><td class="n"><b>${f(shTot(b))}</b></td><td class="n">${b.ot ? f(b.ot) : '-'}</td><td class="n">${b.ptoGuar ? f(b.ptoGuar) : '-'}</td><td class="n">${f(run)}</td>`;
+  const head = first => `<tr><th>${first}</th><th class="n">Labor</th><th class="n">Management</th><th class="n">Subs</th><th class="n">Total</th><th class="n">Running total</th></tr>`;
+  const line = (label, b, run) => `<td class="n">${f(b.labor)}</td><td class="n">${f(b.mgmt)}</td><td class="n">${f(b.subs)}</td><td class="n"><b>${f(shTot(b))}</b></td><td class="n">${f(run)}</td>`;
   let run = 0;
   $('shMonth').innerHTML = head('Month') + months.map(([k, b]) => { run += shTot(b); const part = k === from.slice(0, 7) && from.slice(8) !== '01' ? ` <span class="note">from ${from.slice(5)}</span>` : k === to.slice(0, 7) ? ` <span class="note">through ${to.slice(5)}</span>` : '';
     return `<tr><td><b>${shMonthName(k)}</b>${part}</td>${line(k, b, run)}</tr>`; }).join('') + `<tr><th>Total</th>${line('', tot, shTot(tot)).replace(/<td/g, '<th').replace(/td>/g, 'th>')}</tr>`;
@@ -1233,25 +1233,25 @@ function renderSiteHours(){
   $('shWeek').innerHTML = head('Week of') + weeks.map(([ws, b]) => { run += shTot(b); return `<tr><td style="white-space:nowrap"><b>${ws}</b> ${b.closed ? '<span class="badge closed">closed</span>' : '<span class="badge">open</span>'}</td>${line(ws, b, run)}</tr>`; }).join('');
   const gName = g => SH_GROUPS.find(x => x[0] === g)[1], order = { mgmt: 0, labor: 1, subs: 2 };
   const ppl = [...people].sort((a, b) => order[a.g] - order[b.g] || b.h - a.h);
-  $('shPeople').innerHTML = `<tr><th>Group</th><th>Employee</th><th>Class</th><th>Pay</th><th class="n">Weeks</th><th class="n">Hours</th><th class="n">OT</th><th class="n">PTO / Guar</th><th>First / last day</th></tr>` + ppl.map(p => `<tr><td>${gName(p.g)}</td><td><b>${esc(p.e.name)}</b> <span class="note">#${esc(p.e.code || '')}</span>${subBadge(p.e)}</td><td class="code">${esc(clsCode(p.e.class_id)) || '<span class="note">—</span>'}</td><td>${p.e.pay_type === 'salary' ? '<span class="badge">salary · 40/wk</span>' : esc(p.e.pay_type)}</td><td class="n">${p.weeks.size}</td><td class="n">${f(p.h)}</td><td class="n">${p.ot ? f(p.ot) : '-'}</td><td class="n">${p.pg ? f(p.pg) : '-'}</td><td class="note" style="white-space:nowrap">${p.first} – ${p.last}</td></tr>`).join('') +
-    (noCls ? `<tr><td colspan="9" class="note">${f(noCls)} labor hrs are from people with no class set.</td></tr>` : '');
+  $('shPeople').innerHTML = `<tr><th>Group</th><th>Employee</th><th>Class</th><th>Pay</th><th class="n">Weeks</th><th class="n">Hours</th><th class="n">OT</th><th>First / last day</th></tr>` + ppl.map(p => `<tr><td>${gName(p.g)}</td><td><b>${esc(p.e.name)}</b> <span class="note">#${esc(p.e.code || '')}</span>${subBadge(p.e)}</td><td class="code">${esc(clsCode(p.e.class_id)) || '<span class="note">—</span>'}</td><td>${p.e.pay_type === 'salary' ? '<span class="badge">salary · 40/wk</span>' : esc(p.e.pay_type)}</td><td class="n">${p.weeks.size}</td><td class="n">${f(p.h)}</td><td class="n">${p.ot ? f(p.ot) : '-'}</td><td class="note" style="white-space:nowrap">${p.first} – ${p.last}</td></tr>`).join('') +
+    (noCls ? `<tr><td colspan="8" class="note">${f(noCls)} labor hrs are from people with no class set.</td></tr>` : '');
 }
 $('shExport').onclick = async () => {
   if (!SH) return;
   const { site, from, to, months, weeks, people, tot } = SH, r2 = Rules.round2;
   const wb = new ExcelJS.Workbook(); wb.creator = 'AIME Time Clock';
-  const cols = ['Labor Hrs', 'Management Hrs', 'Sub Hrs', 'Total Hrs', 'OT Hrs (in total)', 'PTO / Guaranteed Top-up Hrs (not in total)', 'Running Total Hrs'];
-  const vals = (b, run) => [r2(b.labor), r2(b.mgmt), r2(b.subs), shTot(b), r2(b.ot), r2(b.ptoGuar), r2(run)];
+  const cols = ['Labor Hrs', 'Management Hrs', 'Sub Hrs', 'Total Hrs', 'Running Total Hrs'];
+  const vals = (b, run) => [r2(b.labor), r2(b.mgmt), r2(b.subs), shTot(b), r2(run)];
   let run = 0;
   const m = [['Month', ...cols], ...months.map(([k, b]) => { run += shTot(b); return [shMonthName(k), ...vals(b, run)]; }), ['TOTAL', ...vals(tot, shTot(tot))]];
   const sh1 = addTable(wb, 'By month', m); sh1.getRow(m.length).font = { bold: true };
-  sh1.addRow([]); [`${site.name} — hours from ${from} to ${to}. Exported ${new Date().toLocaleString('en-US')} by ${me.display_name}.`, `Management = class codes ${SH_MGMT.join(', ')} plus salaried (flat 40 hrs a week, 8 a day Mon-Fri). Subs = pay type Sub. Everyone else is Labor.`, 'Hours = punched time + paid breaks + adjustments, on the day worked. OT = hours past 40 in the pay week (actual hours, part of the total).']
+  sh1.addRow([]); [`${site.name} — hours from ${from} to ${to}. Exported ${new Date().toLocaleString('en-US')} by ${me.display_name}.`, `Management = class codes ${SH_MGMT.join(', ')} plus salaried (flat 40 hrs a week, 8 a day Mon-Fri). Subs = pay type Sub. Everyone else is Labor.`, 'Hours = punched time + paid breaks + adjustments, on the day worked. Overtime is included at actual hours (not 1.5x), and so are PTO/holiday and guaranteed top-up hours.']
     .forEach(t => { const rr = sh1.addRow([t]); rr.font = { color: { argb: 'FF7F7F7F' }, size: 10 }; });
   run = 0;
   addTable(wb, 'By week', [['Week of', 'Status', ...cols], ...weeks.map(([ws, b]) => { run += shTot(b); return [ws, b.closed ? 'Closed' : 'Open', ...vals(b, run)]; })]);
   const gName = g => SH_GROUPS.find(x => x[0] === g)[1];
-  addTable(wb, 'People', [['Group', 'Employee', 'Emp #', 'Class', 'Pay type', 'Company (subs)', 'Weeks', 'Hours', 'OT Hrs', 'PTO / Guar Hrs', 'First day', 'Last day'],
-    ...[...people].sort((a, b) => a.g.localeCompare(b.g) || b.h - a.h).map(p => [gName(p.g), p.e.name, p.e.code || '', clsCode(p.e.class_id), p.e.pay_type, coOf(p.e), p.weeks.size, r2(p.h), r2(p.ot), r2(p.pg), p.first, p.last])]);
+  addTable(wb, 'People', [['Group', 'Employee', 'Emp #', 'Class', 'Pay type', 'Company (subs)', 'Weeks', 'Hours', 'OT Hrs', 'First day', 'Last day'],
+    ...[...people].sort((a, b) => a.g.localeCompare(b.g) || b.h - a.h).map(p => [gName(p.g), p.e.name, p.e.code || '', clsCode(p.e.class_id), p.e.pay_type, coOf(p.e), p.weeks.size, r2(p.h), r2(p.ot), p.first, p.last])]);
   const buf = await wb.xlsx.writeBuffer();
   saveBlob(new Blob([buf], { type: XLSX_TYPE }), `${site.name.replace(/\W+/g, '_')}_Site_Hours_${from}_to_${to}.xlsx`);
 };
