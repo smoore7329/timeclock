@@ -145,7 +145,7 @@
       <div class="card" id="hcTodayCard"><h2 id="hcTodayTitle">Today</h2>
         <div class="kpi" id="hcTodayKpi" style="margin-bottom:8px"></div>
         <div class="note" id="hcTodayNote">Everyone with a punch at this site today, including people who have already left. A night shift counts on the day it punches out. Management = people with the Management box ticked on the Employees tab; everyone else, subs included, is labor.</div>
-        <div class="row" style="margin-top:10px"><button class="btn ok" id="hcForm" disabled>Open customer form</button><span class="note" id="hcFormMsg"></span></div></div>
+        <div class="note" id="hcFormMsg" style="margin-top:8px"></div></div>
       <div class="card"><h2 id="hcTitle">On site</h2><div class="tableWrap"><table id="hcTable"></table></div></div>
       <div class="card hidden" id="hcGoneCard"><h2>Not counted — still punched in long after their shift</h2><div class="note" style="margin-bottom:8px">Punched in, never punched out, and more than 2 hours past their scheduled end. Most likely a missed punch-out, but check if unsure.</div><div class="tableWrap"><table id="hcGone"></table></div></div>
       <div class="card"><h3>Tablets — most recent punch received</h3><div id="hcDev" class="note"></div></div>
@@ -1013,10 +1013,9 @@ function renderSites(){
     <h3 style="margin-top:14px">Face check</h3>
     <div class="row"><label class="f">Head-turn check<select data-fc="blink_check" data-fcs="${s.id}"><option value="true" ${s.blink_check !== false ? 'selected' : ''}>On</option><option value="false" ${s.blink_check === false ? 'selected' : ''}>Off</option></select></label><label class="f">Weak-match line (0.35–0.49, blank = 0.45)<input type="number" step="0.01" min="0.35" max="0.49" data-fc="weak_cut" data-fcs="${s.id}" value="${s.weak_cut ?? ''}" placeholder="0.45"></label><label class="f">Keep punch photos (days)<input type="number" min="1" data-fc="photo_days" data-fcs="${s.id}" value="${s.photo_days ?? 15}"></label><label class="f">Random spot-checks per week<input type="number" min="0" data-fc="spot_checks" data-fcs="${s.id}" value="${s.spot_checks ?? 3}"></label><button class="btn" data-savefc="${s.id}">Save face check</button></div>
     <div class="note">Weak-match line: a face score above it is flagged <b>unless</b> nobody else enrolled scored within 0.10 (a clear winner). Scores over 0.49 are always flagged; over 0.50 isn't recognized at all. Higher line = fewer flags but looser. Tablets pick up changes at their next sync (about a minute).</div>
-    <h3 style="margin-top:14px">Customer daily form (Headcount tab)</h3>
-    <div class="row"><label class="f" style="flex:2 1 320px">Form link<input type="text" data-f="hc_form_url" data-fs="${s.id}" value="${esc(s.hc_form_url || '')}" placeholder="https://app.smartsheet.com/b/form/…"></label><label class="f">Site (exactly as on the form)<input type="text" data-f="hc_form_site" data-fs="${s.id}" value="${esc(s.hc_form_site || '')}" placeholder="BEAZ 2A"></label><label class="f">Company<input type="text" data-f="hc_form_company" data-fs="${s.id}" value="${esc(s.hc_form_company || '')}" placeholder="AIME"></label><label class="f">Scope (blank = pick on form)<input type="text" data-f="hc_form_scope" data-fs="${s.id}" value="${esc(s.hc_form_scope || '')}"></label></div>
-    <div class="row"><label class="f" style="flex:2 1 320px">Tag sheets (Smartsheet sheet IDs, comma separated — open tags + archive)<input type="text" data-f="hc_tag_sheets" data-fs="${s.id}" value="${esc(s.hc_tag_sheets || '')}" placeholder="2731278116802436, 3343843532427140"></label><button class="btn" data-saveform="${s.id}">Save form settings</button></div>
-    <div class="note">Site, Company and Scope must match the form's dropdown text exactly or the form leaves them blank. The sheet ID is under File → Properties in Smartsheet.</div>
+    <h3 style="margin-top:14px">Tag sheets (Headcount tab — new missing material / new RFI)</h3>
+    <div class="row"><label class="f" style="flex:2 1 320px">Tag sheets (Smartsheet sheet IDs, comma separated — open tags + archive)<input type="text" data-f="hc_tag_sheets" data-fs="${s.id}" value="${esc(s.hc_tag_sheets || '')}" placeholder="2731278116802436, 3343843532427140"></label><button class="btn" data-saveform="${s.id}">Save tag sheets</button></div>
+    <div class="note">The sheet ID is under File → Properties in Smartsheet.</div>
     <h3 style="margin-top:14px">Schedules</h3><div class="tableWrap"><table><tr><th>Name</th><th>Start</th><th>End</th><th>Grace</th><th>Guaranteed hrs</th><th></th></tr>${schedules.filter(x => x.site_id === s.id).map(x => `<tr><td>${esc(x.name)}</td><td>${String(x.start_time).slice(0,5)}</td><td>${String(x.end_time).slice(0,5)}${Rules.crossesMidnight(x) ? ' <span class="badge" title="ends the next day">night</span>' : ''}</td><td>${x.grace_min ?? 'site default'}</td><td>${x.min_paid_hours ? x.min_paid_hours : '—'}</td><td><button class="btn sm ghost" data-editsched="${x.id}">Edit</button> <button class="btn sm ghost" data-delsched="${x.id}">Delete</button></td></tr>`).join('')}</table></div>
     <div class="row" style="margin-top:8px"><label class="f">New schedule name<input type="text" data-scn="${s.id}" placeholder="e.g. Night 6pm–4:30am"></label><label class="f">Start<input type="time" data-scs="${s.id}" value="07:00"></label><label class="f">End<input type="time" data-sce="${s.id}" value="15:30"></label><button class="btn ghost" data-addsched="${s.id}">Add schedule</button></div></div>`).join('');
   $('sitesList').querySelectorAll('[data-savesite]').forEach(b => b.onclick = async () => { const id = b.dataset.savesite; const upd = {}; $('sitesList').querySelectorAll(`[data-s="${id}"]`).forEach(i => upd[i.dataset.k] = i.dataset.k === 'timezone' ? i.value : +i.value); const before = siteById(id);
@@ -1033,7 +1032,7 @@ function renderSites(){
     if (upd.hc_tag_sheets && !/^\d+(\s*,\s*\d+)*$/.test(upd.hc_tag_sheets)){ toast('Tag sheets must be sheet ID numbers separated by commas.'); return; }
     const before = siteById(id); const { error } = await sb.from('sites').update(upd).eq('id', id);
     if (error){ toast(/column/.test(error.message) ? 'Run schema_patch_hcform.sql in Supabase first — ' + error.message : error.message, 7000); return; }
-    await audit('site_form_settings', id, before, upd, 'customer form settings saved'); toast('Saved'); await loadRefs(); renderSites(); });
+    await audit('site_form_settings', id, before, upd, 'tag sheet settings saved'); toast('Saved'); await loadRefs(); renderSites(); });
   $('sitesList').querySelectorAll('[data-addsched]').forEach(b => b.onclick = async () => { const id = b.dataset.addsched; const name = $('sitesList').querySelector(`[data-scn="${id}"]`).value.trim(); if (!name){ toast('Schedule needs a name'); return; }
     const row = { site_id: id, name, start_time: $('sitesList').querySelector(`[data-scs="${id}"]`).value, end_time: $('sitesList').querySelector(`[data-sce="${id}"]`).value }; const { error } = await sb.from('schedules').insert(row); if (error){ toast(error.message); return; } await audit('schedule_added', id, null, row, ''); await loadRefs(); renderSites(); });
   $('sitesList').querySelectorAll('[data-editsched]').forEach(b => b.onclick = async () => { const x = schedById(b.dataset.editsched);
@@ -1375,16 +1374,6 @@ async function hcLoadTalk(h){
   h.talk = error ? { failed: /safety_talks/.test(error.message) ? 'run schema_patch_safety.sql' : error.message } : (data || { none: true });
   if (HC === h) hcRenderToday();
 }
-const HCF = { safety: "Today's safety topic", date: 'Date', site: 'Site', company: 'Company', name: 'Name', scope: 'Scope', mgmt: 'Management headcount?', labor: 'Labor headcount?', mm: 'New missing material identified?', rfi: 'Do you have a new Request for Information (RFI)?' };
-const hcEnc = s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());   // Smartsheet prefill: apostrophe in "Today's safety topic" must be %27
-function hcFormUrl(){
-  const { site, today, tags } = HC, base = String(site.hc_form_url || '').trim(); if (!base) return '';
-  const q = [[HCF.date, today.date], [HCF.site, site.hc_form_site], [HCF.company, site.hc_form_company], [HCF.name, me.display_name], [HCF.scope, site.hc_form_scope], [HCF.mgmt, today.mgmt.length], [HCF.labor, today.labor.length]];
-  if (HC.talk && HC.talk.title) q.push([HCF.safety, HC.talk.title]);
-  if (tags && tags.ok){ q.push([HCF.mm, tags.missing_material ? 'Yes' : 'No'], [HCF.rfi, tags.rfi ? 'Yes' : 'No']); }
-  const qs = q.filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '').map(([k, v]) => hcEnc(k) + '=' + hcEnc(String(v).trim())).join('&');
-  return base + (base.includes('?') ? '&' : '?') + qs;
-}
 function hcRenderToday(){
   if (!HC) return; const { site, today, tags } = HC, tz = site.timezone;
   const yn = (v, n) => `<b>${v ? 'Yes' : 'No'}</b><span>${n}</span>`;
@@ -1393,22 +1382,18 @@ function hcRenderToday(){
   else if (tags && tags.loading) tagBoxes = `<div><b>…</b><span>checking tag sheets</span></div>`;
   $('hcTodayTitle').textContent = `Today — ${new Date(Rules.zoned(today.date, '12:00', tz)).toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' })}`;
   $('hcTodayKpi').innerHTML = `<div><b>${today.mgmt.length + today.labor.length}</b><span>on site today</span></div><div><b>${today.mgmt.length}</b><span>management${today.mgmt.length ? ': ' + esc(today.mgmt.map(e => e.name.split(' ')[0]).join(', ')) : ''}</span></div><div><b>${today.labor.length}</b><span>labor</span></div>` + tagBoxes + hcTalkBox();
-  const url = hcFormUrl(), msgs = [];
-  if (!url) msgs.push('Set the customer form link for this site on the Sites tab.');
-  if (tags && tags.failed) msgs.push('Tag check failed (' + tags.failed + ') — the two tag questions are left blank; answer them on the form.');
-  if (tags && tags.off && url) msgs.push('No tag sheets set for this site — answer missing material and RFI on the form.');
-  if (HC.talk && HC.talk.none) msgs.push('No safety topic saved for today yet — pick it on the Daily Safety Topics page (safety.html), then Refresh, or type it on the form.');
+  const msgs = [];
+  if (tags && tags.failed) msgs.push('Tag check failed (' + tags.failed + ') — missing material / RFI not shown.');
+  if (tags && tags.off) msgs.push('No tag sheets set for this site (Sites tab) — missing material / RFI not shown.');
+  if (HC.talk && HC.talk.none) msgs.push('No safety topic saved for today yet — pick it on the Daily Safety Topics page (safety.html), then Refresh.');
   if (HC.talk && HC.talk.failed) msgs.push('Safety topic not loaded (' + HC.talk.failed + ').');
-  if (tags && tags.loading) msgs.push('Checking tags… the button works now, but wait a moment if you want those two answers filled in.');
   $('hcFormMsg').textContent = msgs.join(' ');
-  $('hcForm').disabled = !url;
 }
 function hcTalkBox(){
   const t = HC.talk; if (!t || t.failed) return '';
   if (t.none) return `<div><b>—</b><span>safety topic: <a href="safety.html" target="_blank" rel="noopener">pick it</a></span></div>`;
   return `<div style="flex:2 1 260px"><b style="font-size:16px">${esc(t.title)}</b><span>safety topic${t.given_by ? ' · ' + esc(t.given_by) : ''}</span></div>`;
 }
-$('hcForm').onclick = () => { const url = hcFormUrl(); if (url) window.open(url, '_blank', 'noopener'); };
 function hcWhen(d, tz){ return new Date(d).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
 function hcGroups(list){
   const g = new Map(); list.forEach(x => { const k = isSub(x.e) ? (x.e.company || '(no company)') + ' (sub)' : 'AIME'; if (!g.has(k)) g.set(k, []); g.get(k).push(x); });
