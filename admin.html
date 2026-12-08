@@ -105,7 +105,7 @@
     <div id="rvBody" class="hidden">
       <div class="banner" id="rvClose"></div>
       <div class="kpi" id="rvKpi"></div>
-      <div class="card"><h2 id="rvTitle">Week</h2><div class="tableWrap"><table id="rvWeek"></table></div><div class="note" style="margin-top:8px">Tap a name to open that person's punches right under their name (tap again to close). Regular hours include PTO; only worked time counts toward the 40.</div></div>
+      <div class="card"><h2 id="rvTitle">Week</h2><div class="tableWrap"><table id="rvWeek"></table></div><div class="note" style="margin-top:8px">Tap a name to open that person's punches right under their name (tap again to close). Regular hours include PTO (Vacation / Sick / Holiday); only worked time counts toward the 40. <span class="badge">PTO types v1</span></div></div>
       <div class="card"><h2>Late punch-outs to approve</h2><div class="flagsList" id="rvLate"></div></div>
       <div class="card"><h2>Needs attention</h2><div class="flagsList" id="rvFlags"></div></div>
     </div>
@@ -372,10 +372,15 @@ const Rules = (() => {
   // punches: this employee's punches on this work date, sorted by ts. sched: {start_time,end_time,grace_min}. site: {timezone, grace_min, lunch_flag_min, auto_deduct_min}
   // adj: {approved_late, adj_hours, pto_hours, travel_s2s_hours, travel_h2s_hours, note} or null
   // travel hours are logged only: carried through for payroll, never added to paid, regular, OT or total
+  // PTO types (Dec 2026): vacation / sick / holiday; blank = unassigned (older entries). All PTO is straight time, never toward the 40.
+  const PTO_LABEL = {vacation:'Vacation', sick:'Sick', holiday:'Holiday'};
+  function ptoLabel(t){ return PTO_LABEL[t] || 'PTO (unassigned)'; }
+  function ptoSplit(o){ const t = PTO_LABEL[o.ptoType] ? o.ptoType : null, h = +o.pto || 0; o.vac = t === 'vacation' ? h : 0; o.sick = t === 'sick' ? h : 0; o.hol = t === 'holiday' ? h : 0; o.ptoU = t ? 0 : h; return o; }
   function computeDay({dateKey, punches, sched, site, adj, rules}){
     const tz = site.timezone, R = Object.assign({b1h:4, b1m:15, b2h:6.5, b2m:15, lateInFlagMin:5, lunchGraceMin:5}, rules||{});
-    const flags = [], out = {dateKey, punchIn:null, punchOut:null, paidStart:null, paidEnd:null, lunchMin:0, worked:0, breakMin:0, adj:+((adj&&adj.adj_hours)||0), pto:+((adj&&adj.pto_hours)||0), ts2s:+((adj&&adj.travel_s2s_hours)||0), th2s:+((adj&&adj.travel_h2s_hours)||0), guar:0, paid:0, autoClosed:false, flags};
-    if (!punches.length){ if (out.pto || out.adj){ out.paid = round2(out.adj); if (out.pto) flags.push(`PTO ${out.pto} hrs`); if (out.adj) flags.push(`Adj ${out.adj>0?'+':''}${out.adj} hrs`); } return out; }
+    const flags = [], out = {dateKey, punchIn:null, punchOut:null, paidStart:null, paidEnd:null, lunchMin:0, worked:0, breakMin:0, adj:+((adj&&adj.adj_hours)||0), pto:+((adj&&adj.pto_hours)||0), ptoType:(adj&&adj.pto_type)||null, ts2s:+((adj&&adj.travel_s2s_hours)||0), th2s:+((adj&&adj.travel_h2s_hours)||0), guar:0, paid:0, autoClosed:false, flags};
+    ptoSplit(out);
+    if (!punches.length){ if (out.pto || out.adj){ out.paid = round2(out.adj); if (out.pto) flags.push(`${ptoLabel(out.ptoType)} ${out.pto} hrs`); if (out.adj) flags.push(`Adj ${out.adj>0?'+':''}${out.adj} hrs`); } return out; }
     const { start: schedStart, end: schedEnd } = schedWindow(dateKey, sched, tz);
     const grace = (sched && sched.grace_min != null) ? sched.grace_min : (site.grace_min ?? 15);
     if (!sched) flags.push('NO SCHEDULE ASSIGNED');
@@ -414,7 +419,7 @@ const Rules = (() => {
     out.worked = round2(worked);
     out.breakMin = (worked > R.b1h ? R.b1m : 0) + (worked > R.b2h ? R.b2m : 0);
     if (out.adj) flags.push(`Adj ${out.adj>0?'+':''}${out.adj} hrs${adj.note ? ' — ' + adj.note : ''}`);
-    if (out.pto) flags.push(`PTO ${out.pto} hrs`);
+    if (out.pto) flags.push(`${ptoLabel(out.ptoType)} ${out.pto} hrs`);
     // guaranteed paid hours (per schedule, e.g. short special-project shifts paid as a full 8): top up worked+breaks to the guarantee
     const guar = +((sched && sched.min_paid_hours) || 0);
     // the top-up is straight time: it is paid but never counts toward the 40-hour overtime line (like PTO)
@@ -425,11 +430,11 @@ const Rules = (() => {
 
   // days: array of computeDay results for one employee in one week
   function computeWeek(days, otAfter = 40, otx = 1.5){
-    const worked = round2(days.reduce((a,d) => a + d.worked, 0)), breaks = round2(days.reduce((a,d) => a + d.breakMin, 0)/60), adj = round2(days.reduce((a,d) => a + d.adj, 0)), pto = round2(days.reduce((a,d) => a + d.pto, 0)), guar = round2(days.reduce((a,d) => a + (d.guar||0), 0)), ts2s = round2(days.reduce((a,d) => a + (d.ts2s||0), 0)), th2s = round2(days.reduce((a,d) => a + (d.th2s||0), 0));
+    const worked = round2(days.reduce((a,d) => a + d.worked, 0)), breaks = round2(days.reduce((a,d) => a + d.breakMin, 0)/60), adj = round2(days.reduce((a,d) => a + d.adj, 0)), pto = round2(days.reduce((a,d) => a + d.pto, 0)), vac = round2(days.reduce((a,d) => a + (d.vac||0), 0)), sick = round2(days.reduce((a,d) => a + (d.sick||0), 0)), hol = round2(days.reduce((a,d) => a + (d.hol||0), 0)), ptoU = round2(days.reduce((a,d) => a + (d.ptoU||0), 0)), guar = round2(days.reduce((a,d) => a + (d.guar||0), 0)), ts2s = round2(days.reduce((a,d) => a + (d.ts2s||0), 0)), th2s = round2(days.reduce((a,d) => a + (d.th2s||0), 0));
     const paid = round2(worked + breaks + adj), reg = round2(Math.min(paid, otAfter) + pto + guar), ot = round2(Math.max(0, paid - otAfter));
-    return {days: days.filter(d => d.paid > 0 || d.guar > 0).length, worked, breaks, adj, pto, guar, ts2s, th2s, paid, reg, ot, total: round2(paid + pto + guar), otEquiv: round2(reg + ot*otx), flagged: days.filter(d => d.flags.length).length};
+    return {days: days.filter(d => d.paid > 0 || d.guar > 0).length, worked, breaks, adj, pto, vac, sick, hol, ptoU, guar, ts2s, th2s, paid, reg, ot, total: round2(paid + pto + guar), otEquiv: round2(reg + ot*otx), flagged: days.filter(d => d.flags.length).length};
   }
-  return {parts, dayKey, zoned, fmtTime, addDays, weekStartOf, computeDay, computeWeek, round2, workDate, schedWindow, crossesMidnight};
+  return {PTO_LABEL, ptoLabel, ptoSplit, parts, dayKey, zoned, fmtTime, addDays, weekStartOf, computeDay, computeWeek, round2, workDate, schedWindow, crossesMidnight};
 })();
 if (typeof module !== 'undefined') module.exports = Rules;
 </script>
@@ -586,7 +591,7 @@ async function computeWeekFor(site, dateVal, opts = {}){
       const r = Rules.computeDay({dateKey: dk, punches: ps, sched: e.pay_type === 'salary' ? sched : sched, site, adj}); r.punches = ps; r.adjRow = adj; return r; });
     // salaried: the days they punched in at this site (Days column, billing per diem)
     const salDays = e.pay_type === 'salary' ? new Set(punches.filter(p => p.employee_id === e.id).map(p => Rules.dayKey(p.ts, site.timezone)).filter(dk => days.includes(dk))) : null;
-    const wk = e.pay_type === 'salary' ? {days:salDays.size, worked:0, breaks:0, adj:0, pto:0, guar:0, paid:0, reg:40, ot:0, total:40, otEquiv:40, flagged:0, salary:true, ts2s: Rules.round2(dayRes.reduce((a,d) => a + (d.ts2s||0), 0)), th2s: Rules.round2(dayRes.reduce((a,d) => a + (d.th2s||0), 0))} : Rules.computeWeek(dayRes);
+    const wk = e.pay_type === 'salary' ? {days:salDays.size, worked:0, breaks:0, adj:0, pto:0, vac:0, sick:0, hol:0, ptoU:0, guar:0, paid:0, reg:40, ot:0, total:40, otEquiv:40, flagged:0, salary:true, ts2s: Rules.round2(dayRes.reduce((a,d) => a + (d.ts2s||0), 0)), th2s: Rules.round2(dayRes.reduce((a,d) => a + (d.th2s||0), 0))} : Rules.computeWeek(dayRes);
     return { emp: e, sched, days: dayRes, week: wk, salDays };
   }).filter(r => { if (r.emp.pay_type === 'salary') return r.emp.site_id === site.id && r.emp.active !== false;
     const worked = r.days.some(d => d.punches.length || d.pto || d.adj || d.ts2s || d.th2s);
@@ -601,7 +606,7 @@ function renderWeek(){
   renderCloseBar();
   $('rvKpi').innerHTML = `<div><b>${rows.length}</b><span>people${rows.some(r => isSub(r.emp)) ? ` (${rows.filter(r => isSub(r.emp)).length} subs)` : ''}</span></div><div><b>${tot('paid')}</b><span>worked paid hrs</span></div><div><b>${tot('ot')}</b><span>OT hrs (1.5x)</span></div><div><b>${tot('pto')}</b><span>PTO hrs</span></div><div><b>${tot('ts2s')}</b><span>travel site&rarr;site hrs</span></div><div><b>${tot('th2s')}</b><span>travel home&rarr;site hrs</span></div><div><b>${rows.reduce((a,r)=>a+r.week.flagged,0)}</b><span>flagged days</span></div><div><b>${lateItems().length}</b><span>late outs to approve</span></div><div><b>${RV.punches.filter(p => p.flag && !p.reviewed).length}</b><span>punches to review</span></div>`;
   $('rvWeek').innerHTML = `<tr><th>Employee</th><th>Schedule</th><th class="n">Days</th><th class="n">Worked</th><th class="n">Breaks</th><th class="n">Adj</th><th class="n">PTO</th><th class="n">Guar</th><th class="n">Regular</th><th class="n">OT</th><th class="n">Total paid</th><th class="n" title="Logged only, not in any total">Travel S&rarr;S</th><th class="n" title="Logged only, not in any total">Travel H&rarr;S</th><th class="n">Flags</th></tr>` +
-    rows.map((r, i) => `<tr class="click${RV_OPEN === r.emp.id ? ' sel' : ''}" data-i="${i}"><td><span class="caret">${RV_OPEN === r.emp.id ? '▾' : '▸'}</span><b>${esc(r.emp.name)}</b><br><span class="note">#${esc(r.emp.code||'')}${clsCode(r.emp.class_id) ? ' · <span class="code">' + esc(clsCode(r.emp.class_id)) + '</span>' : ''}${r.emp.site_id !== site.id ? ' · now at another site' : ''}${r.emp.active === false ? ' <span class="badge flag">inactive</span>' : ''}</span>${subBadge(r.emp)}</td><td>${r.week.salary ? '<span class="badge">salary</span>' : esc((r.sched||{}).name || '—')}</td><td class="n">${r.week.days}</td><td class="n">${r.week.worked}</td><td class="n">${r.week.breaks}</td><td class="n">${r.week.adj||'-'}</td><td class="n">${r.week.pto||'-'}</td><td class="n">${r.week.guar||'-'}</td><td class="n">${r.week.reg}</td><td class="n">${r.week.ot ? '<b>'+r.week.ot+'</b>' : '-'}</td><td class="n">${r.week.total}</td><td class="n">${r.week.ts2s||'-'}</td><td class="n">${r.week.th2s||'-'}</td><td class="n">${r.week.flagged ? '<span class="badge flag">'+r.week.flagged+'</span>' : ''}</td></tr>` + (RV_OPEN === r.emp.id ? `<tr class="detail"><td colspan="14">${detailHtml(r)}</td></tr>` : '')).join('') +
+    rows.map((r, i) => `<tr class="click${RV_OPEN === r.emp.id ? ' sel' : ''}" data-i="${i}"><td><span class="caret">${RV_OPEN === r.emp.id ? '▾' : '▸'}</span><b>${esc(r.emp.name)}</b><br><span class="note">#${esc(r.emp.code||'')}${clsCode(r.emp.class_id) ? ' · <span class="code">' + esc(clsCode(r.emp.class_id)) + '</span>' : ''}${r.emp.site_id !== site.id ? ' · now at another site' : ''}${r.emp.active === false ? ' <span class="badge flag">inactive</span>' : ''}</span>${subBadge(r.emp)}</td><td>${r.week.salary ? '<span class="badge">salary</span>' : esc((r.sched||{}).name || '—')}</td><td class="n">${r.week.days}</td><td class="n">${r.week.worked}</td><td class="n">${r.week.breaks}</td><td class="n">${r.week.adj||'-'}</td><td class="n">${ptoCell(r.week)}</td><td class="n">${r.week.guar||'-'}</td><td class="n">${r.week.reg}</td><td class="n">${r.week.ot ? '<b>'+r.week.ot+'</b>' : '-'}</td><td class="n">${r.week.total}</td><td class="n">${r.week.ts2s||'-'}</td><td class="n">${r.week.th2s||'-'}</td><td class="n">${r.week.flagged ? '<span class="badge flag">'+r.week.flagged+'</span>' : ''}</td></tr>` + (RV_OPEN === r.emp.id ? `<tr class="detail"><td colspan="14">${detailHtml(r)}</td></tr>` : '')).join('') +
     `<tr><th>Total</th><th></th><th class="n">${rows.reduce((a,r)=>a+r.week.days,0)}</th><th class="n">${tot('worked')}</th><th class="n">${tot('breaks')}</th><th class="n">${tot('adj')}</th><th class="n">${tot('pto')}</th><th class="n">${tot('guar')}</th><th class="n">${tot('reg')}</th><th class="n">${tot('ot')}</th><th class="n">${tot('total')}</th><th class="n">${tot('ts2s')}</th><th class="n">${tot('th2s')}</th><th></th></tr>`;
   $('rvWeek').querySelectorAll('tr.click').forEach(tr => tr.onclick = () => { const id = RV.rows[+tr.dataset.i].emp.id; RV_OPEN = RV_OPEN === id ? null : id; renderWeek(); });
   const oi = RV.rows.findIndex(r => r.emp.id === RV_OPEN);
@@ -625,7 +630,7 @@ async function leaveUnpaid({ r, d }){
   const tz = RV.site.timezone, a = d.adjRow || {};
   await modal('Leave late punch-out unpaid', `<div class="note">${esc(r.emp.name)} — ${d.dateKey}. Punched out ${Rules.fmtTime(d.lateOut.at, tz)}, ${d.lateOut.overMin} min after scheduled end. Pay stays at scheduled end and this drops off the list. You can still approve it later with Edit / approve extra time.</div>` + noteField(), async m => {
     const note = needNote(m);
-    const row = { employee_id: r.emp.id, work_date: d.dateKey, approved_late: false, late_unpaid: true, adj_hours: +a.adj_hours || 0, pto_hours: +a.pto_hours || 0, travel_s2s_hours: +a.travel_s2s_hours || 0, travel_h2s_hours: +a.travel_h2s_hours || 0, note, updated_by: me.user_id };
+    const row = { employee_id: r.emp.id, work_date: d.dateKey, approved_late: false, late_unpaid: true, adj_hours: +a.adj_hours || 0, pto_hours: +a.pto_hours || 0, pto_type: a.pto_type || null, travel_s2s_hours: +a.travel_s2s_hours || 0, travel_h2s_hours: +a.travel_h2s_hours || 0, note, updated_by: me.user_id };
     const { error } = await sb.from('day_adjustments').upsert(row, { onConflict: 'employee_id,work_date' }); if (error) throw new Error(/late_unpaid/.test(error.message) ? 'Run schema_patch7.sql in Supabase first — ' + error.message : error.message);
     await audit('late_left_unpaid', r.emp.id + ':' + d.dateKey, a.id ? a : null, row, note); toast('Left unpaid'); loadWeek();
   }, 'Leave unpaid');
@@ -634,14 +639,14 @@ function detailHtml(r){
   const tz = RV.site.timezone, w = r.week;
   if (w.salary){ const on = r.days.filter(d => r.salDays && r.salDays.has(d.dateKey)).map(d => new Date(d.dateKey + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', timeZone: 'UTC' }));
     return `<div class="detailBox note">Salaried — fixed 40 hrs at ${esc(RV.site.name)}. Their punches don't affect pay; they count for the site headcount and per diem. On site (punched in here): ${on.length ? on.join(', ') : 'no days yet this week'}.</div>`; }
-  const sum = `<div class="wkSum"><span>Worked <b>${w.worked}</b></span><span>+ Breaks <b>${w.breaks}</b></span>${w.adj ? `<span>+ Adj <b>${w.adj}</b></span>` : ''}<span>= Paid toward 40 <b>${w.paid}</b></span><span>Regular <b>${w.reg}</b></span><span>OT <b${w.ot ? ' style="color:#8a2d25"' : ''}>${w.ot || 0}</b></span>${w.pto ? `<span>PTO <b>${w.pto}</b></span>` : ''}${w.guar ? `<span>Guaranteed (straight) <b>${w.guar}</b></span>` : ''}<span>Total paid <b>${w.total}</b></span>${w.ts2s || w.th2s ? `<span class="note">Travel, logged only (not in totals): site&rarr;site <b>${w.ts2s}</b> &middot; home&rarr;site <b>${w.th2s}</b></span>` : ''}</div>`;
+  const sum = `<div class="wkSum"><span>Worked <b>${w.worked}</b></span><span>+ Breaks <b>${w.breaks}</b></span>${w.adj ? `<span>+ Adj <b>${w.adj}</b></span>` : ''}<span>= Paid toward 40 <b>${w.paid}</b></span><span>Regular <b>${w.reg}</b></span><span>OT <b${w.ot ? ' style="color:#8a2d25"' : ''}>${w.ot || 0}</b></span>${w.pto ? ptoParts(w).map(p => { const i = p.lastIndexOf(' '); return `<span>${p.slice(0, i)} <b>${p.slice(i + 1)}</b></span>`; }).join('') : ''}${w.guar ? `<span>Guaranteed (straight) <b>${w.guar}</b></span>` : ''}<span>Total paid <b>${w.total}</b></span>${w.ts2s || w.th2s ? `<span class="note">Travel, logged only (not in totals): site&rarr;site <b>${w.ts2s}</b> &middot; home&rarr;site <b>${w.th2s}</b></span>` : ''}</div>`;
   let run = 0;
   const body = r.days.map((d, di) => {
     run = Rules.round2(run + (d.paid || 0)); const ot = Rules.round2(Math.max(0, run - 40));
     const dn = new Date(d.dateKey + 'T12:00:00Z').toLocaleDateString(undefined, {weekday:'short', month:'numeric', day:'numeric', timeZone:'UTC'});
     const ps = d.punches.map(p => `<span class="badge ${p.type}">${p.type.toUpperCase()} ${Rules.fmtTime(p.ts, tz)}${Rules.dayKey(p.ts, tz) !== d.dateKey ? ' <small title="next calendar day">+1</small>' : ''}${p.method === 'fallback' ? ' <span title="manual pick">✎</span>' : p.method === 'manual' ? ' ✎' : ''}</span>`).join(' ');
     const has = d.punches.length || d.paid || d.pto || d.guar;
-    return `<tr class="dayrow"><td>${dn}</td><td>${ps || '<span class="note">—</span>'}</td><td class="n">${d.lunchMin || '-'}</td><td class="n">${d.worked || '-'}</td><td class="n">${d.breakMin ? d.breakMin + 'm' : '-'}</td><td class="n"><b>${d.paid || '-'}</b>${d.pto ? '<br><span class="note">+' + d.pto + ' PTO</span>' : ''}${d.guar ? '<br><span class="note">+' + d.guar + ' guar</span>' : ''}${d.ts2s ? '<br><span class="note" title="logged only, not in paid">' + d.ts2s + ' travel S&rarr;S</span>' : ''}${d.th2s ? '<br><span class="note" title="logged only, not in paid">' + d.th2s + ' travel H&rarr;S</span>' : ''}</td><td class="n">${has ? `<span class="wtd${ot ? ' ot' : ''}">${run}</span>${ot ? `<br><span class="note">${ot} OT</span>` : ''}` : '<span class="note">' + run + '</span>'}</td><td>${d.flags.map(f => `<span class="badge flag">${esc(f)}</span>`).join(' ')}</td>${RV.close ? (di === 0 ? `<td rowspan="7" class="lockNote">Week closed — locked.<br>Pay corrections in an open week.</td>` : '') : `<td style="white-space:nowrap"><button class="btn sm ghost" data-a="punches" data-d="${di}">Edit / delete punches</button> <button class="btn sm ghost" data-a="time" data-d="${di}">Edit / approve extra time</button></td>`}</tr>`;
+    return `<tr class="dayrow"><td>${dn}</td><td>${ps || '<span class="note">—</span>'}</td><td class="n">${d.lunchMin || '-'}</td><td class="n">${d.worked || '-'}</td><td class="n">${d.breakMin ? d.breakMin + 'm' : '-'}</td><td class="n"><b>${d.paid || '-'}</b>${d.pto ? '<br><span class="note">+' + d.pto + ' ' + Rules.ptoLabel(d.ptoType) + '</span>' : ''}${d.guar ? '<br><span class="note">+' + d.guar + ' guar</span>' : ''}${d.ts2s ? '<br><span class="note" title="logged only, not in paid">' + d.ts2s + ' travel S&rarr;S</span>' : ''}${d.th2s ? '<br><span class="note" title="logged only, not in paid">' + d.th2s + ' travel H&rarr;S</span>' : ''}</td><td class="n">${has ? `<span class="wtd${ot ? ' ot' : ''}">${run}</span>${ot ? `<br><span class="note">${ot} OT</span>` : ''}` : '<span class="note">' + run + '</span>'}</td><td>${d.flags.map(f => `<span class="badge flag">${esc(f)}</span>`).join(' ')}</td>${RV.close ? (di === 0 ? `<td rowspan="7" class="lockNote">Week closed — locked.<br>Pay corrections in an open week.</td>` : '') : `<td style="white-space:nowrap"><button class="btn sm ghost" data-a="punches" data-d="${di}">Edit / delete punches</button> <button class="btn sm ghost" data-a="time" data-d="${di}">Edit / approve extra time</button></td>`}</tr>`;
   }).join('');
   return `<div class="detailBox">${sum}<div class="tableWrap"><table><tr><th>Day</th><th>Punches</th><th class="n">Lunch</th><th class="n">Worked</th><th class="n">Breaks</th><th class="n">Paid</th><th class="n">Week to date</th><th>Flags</th><th></th></tr>${body}</table></div></div>`;
 }
@@ -670,10 +675,13 @@ async function editTime(r, di, opts = {}){
   const d = r.days[di], a = d.adjRow || {};
   const html = `<div class="note">${r.emp.name} — ${d.dateKey}. Paying a correction for a week that's already closed? Enter the hours here and say in the note which week it corrects.</div>
     <label class="f"><span><input type="checkbox" data-appr ${a.approved_late || opts.approve ? 'checked' : ''}> Approve time past scheduled end (pay to actual punch-out)</span></label>${a.late_unpaid && !a.approved_late ? '<div class="note">This day\'s late punch-out was marked <b>left unpaid</b>. Tick the box above to pay it instead.</div>' : ''}
-    <div class="row"><label class="f">Adjust worked hours (+/-, counts toward OT)<input type="number" step="0.25" data-adj value="${a.adj_hours || 0}"></label><label class="f">PTO / holiday hours (straight time, no OT)<input type="number" step="0.25" min="0" data-pto value="${a.pto_hours || 0}"></label></div>
+    <div class="row"><label class="f">Adjust worked hours (+/-, counts toward OT)<input type="number" step="0.25" data-adj value="${a.adj_hours || 0}"></label><label class="f">PTO hours (straight time, no OT)<input type="number" step="0.25" min="0" data-pto value="${a.pto_hours || 0}"></label><label class="f">PTO type<select data-ptotype><option value="">— pick —</option>${Object.entries(Rules.PTO_LABEL).map(([k, t]) => `<option value="${k}" ${a.pto_type === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>${+a.pto_hours && !a.pto_type ? '<div class="note">This day\'s PTO has no type yet (entered before the Vacation / Sick / Holiday split). Pick one to save.</div>' : ''}
     <div class="row"><label class="f">Travel hours — site to site (logged only, not in any total)<input type="number" step="0.25" min="0" data-ts2s value="${a.travel_s2s_hours || 0}"></label><label class="f">Travel hours — home to site (logged only, not in any total)<input type="number" step="0.25" min="0" data-th2s value="${a.travel_h2s_hours || 0}"></label></div>` + noteField();
   await modal('Edit / approve extra time', html, async m => {
-    const note = needNote(m); const row = { employee_id: r.emp.id, work_date: d.dateKey, approved_late: m.querySelector('[data-appr]').checked, late_unpaid: m.querySelector('[data-appr]').checked ? false : !!a.late_unpaid, adj_hours: +m.querySelector('[data-adj]').value || 0, pto_hours: +m.querySelector('[data-pto]').value || 0, travel_s2s_hours: +m.querySelector('[data-ts2s]').value || 0, travel_h2s_hours: +m.querySelector('[data-th2s]').value || 0, note, updated_by: me.user_id };
+    const note = needNote(m); const row = { employee_id: r.emp.id, work_date: d.dateKey, approved_late: m.querySelector('[data-appr]').checked, late_unpaid: m.querySelector('[data-appr]').checked ? false : !!a.late_unpaid, adj_hours: +m.querySelector('[data-adj]').value || 0, pto_hours: +m.querySelector('[data-pto]').value || 0, pto_type: m.querySelector('[data-ptotype]').value || null, travel_s2s_hours: +m.querySelector('[data-ts2s]').value || 0, travel_h2s_hours: +m.querySelector('[data-th2s]').value || 0, note, updated_by: me.user_id };
+    if (row.pto_hours < 0) throw new Error('PTO hours can\'t be negative.');
+    if (row.pto_hours && !row.pto_type) throw new Error('Pick the PTO type: Vacation, Sick or Holiday.');
+    if (!row.pto_hours) row.pto_type = null;
     if (row.travel_s2s_hours < 0 || row.travel_h2s_hours < 0) throw new Error('Travel hours can\'t be negative.');
     const { error } = await sb.from('day_adjustments').upsert(row, { onConflict: 'employee_id,work_date' }); if (error) throw new Error(/late_unpaid/.test(error.message) ? 'Run schema_patch7.sql in Supabase first — ' + error.message : error.message);
     await audit('day_adjustment', r.emp.id + ':' + d.dateKey, a.id ? a : null, row, note); toast('Saved'); loadWeek();
@@ -708,13 +716,18 @@ const TS = {
   HM: '[h]"h" mm"m";-[h]"h" mm"m";"-"',    // real time values shown as 9h 28m, zero shows "-"
   DEC: '0.00;-0.00;"-"'
 };
+// PTO breakdown shown under a PTO number; old archived rows without a breakdown count as unassigned
+function ptoNorm(r){ if (!r) return r; if (r.vac == null && r.sick == null && r.hol == null && r.ptoU == null) return Object.assign({}, r, { vac: 0, sick: 0, hol: 0, ptoU: +r.pto || 0 }); return r; }
+function ptoParts(w){ w = ptoNorm(w) || {}; return [['vac','Vacation'],['sick','Sick'],['hol','Holiday'],['ptoU','Unassigned']].filter(([k]) => +w[k]).map(([k, t]) => `${t} ${w[k]}`); }
+function ptoCell(w){ if (!w || !+w.pto) return '-'; const p = ptoParts(w); return `${w.pto}${p.length ? '<br><span class="note" style="white-space:nowrap">' + p.join(' · ') + '</span>' : ''}`; }
 function tsSplit(r){
   // per-day minutes: regular (until 40 for the week), weekly OT (after 40), PTO/holiday (never counts toward 40)
-  if (r.week.salary) return r.days.map((d, i) => ({ reg: i < 5 ? 480 : 0, ot: 0, pto: 0, guar: 0, hol: false }));
+  if (r.week.salary) return r.days.map((d, i) => ({ reg: i < 5 ? 480 : 0, ot: 0, pto: 0, vac: 0, sick: 0, hol: 0, ptoU: 0, guar: 0 }));
   let run = 0;
   return r.days.map(d => {
     const p = Math.round((d.paid || 0) * 60), ot = Math.max(0, run + p - 2400) - Math.max(0, run - 2400); run += p;
-    return { reg: p - ot, ot, pto: Math.round((d.pto || 0) * 60), guar: Math.round((d.guar || 0) * 60), hol: /holiday/i.test((d.adjRow && d.adjRow.note) || '') };
+    const m = h => Math.round((h || 0) * 60);
+    return { reg: p - ot, ot, pto: m(d.pto), vac: m(d.vac), sick: m(d.sick), hol: m(d.hol), ptoU: m(d.ptoU), guar: m(d.guar) };
   });
 }
 function buildTimesheet(wb, RV, who, opt = {}){
@@ -741,7 +754,11 @@ function buildTimesheet(wb, RV, who, opt = {}){
   ['TOTALS','DEC. HRS','RATES','TOTAL','PER DIEM','TRAVEL SITE-SITE HRS','TRAVEL HOME-SITE HRS','MISC'].forEach((t, i) => sh.getCell(7, 11 + i).value = t);  // O and R blank for payroll; P/Q = travel hours logged in the review page (not in any total)
   sh.getRow(7).eachCell({ includeEmpty: true }, (c, n) => { if (n > 18) return; c.font = grey; c.alignment = { horizontal: n > 3 ? 'right' : 'left', vertical: 'bottom', wrapText: n > 15 && n < 18 }; c.border = { bottom: { style: 'thin', color: { argb: 'FF7F7F7F' } } }; });
   // one 5-row block per employee
-  const TYPES = ['Payroll Hours', 'Regular Hours', 'Weekly OT', 'PTO / Holiday', 'Guaranteed (straight)'];
+  // PTO split into Vacation / Sick / Holiday rows; the 'PTO (unassigned)' row only appears when the week has older PTO with no type
+  const anyU = rows.some(r => !r.week.salary && +r.week.ptoU);
+  const PK = ['vac', 'sick', 'hol'].concat(anyU ? ['ptoU'] : []);
+  const TYPES = ['Payroll Hours', 'Regular Hours', 'Weekly OT', 'Vacation', 'Sick', 'Holiday'].concat(anyU ? ['PTO (unassigned)'] : [], ['Guaranteed (straight)']);
+  const parts = x => [x.reg, x.ot, ...PK.map(k => x[k]), x.guar], all = x => x.reg + x.ot + x.pto + x.guar, val = (x, k) => k === 0 ? all(x) : parts(x)[k - 1];
   let r0 = 8;
   const people = [...rows].sort((a, b) => (opt.subs ? coOf(a.emp).localeCompare(coOf(b.emp)) : 0) || a.emp.name.localeCompare(b.emp.name));
   // cached results go with every formula so totals show in Excel's Protected View (it does not recalculate until Enable Editing)
@@ -752,20 +769,20 @@ function buildTimesheet(wb, RV, who, opt = {}){
       const R = r0 + k, row = sh.getRow(R);
       row.getCell(3).value = t;
       if (k === 0){ row.getCell(1).value = r.emp.name; row.getCell(2).value = r.emp.code || ''; [1,2,3].forEach(n => row.getCell(n).font = { bold: true }); }
-      if (isSub(r.emp)){ row.getCell(1).fill = fill(TS.FILL.sub); row.getCell(2).fill = fill(TS.FILL.sub); if (k === 4){ row.getCell(1).value = 'SUB — ' + (r.emp.company || 'no company'); row.getCell(1).font = { bold: true, color: { argb: 'FF4B2F7A' }, size: 10 }; } }
+      if (isSub(r.emp)){ row.getCell(1).fill = fill(TS.FILL.sub); row.getCell(2).fill = fill(TS.FILL.sub); if (k === TYPES.length - 1){ row.getCell(1).value = 'SUB — ' + (r.emp.company || 'no company'); row.getCell(1).font = { bold: true, color: { argb: 'FF4B2F7A' }, size: 10 }; } }
       if (k === 1){ row.getCell(1).value = r.week.salary ? 'Salary — fixed 40 hrs' : ((r.sched || {}).name || 'No schedule'); row.getCell(1).font = grey; }
       if (k === 2 && r.emp.site_id !== site.id){ row.getCell(1).value = 'now at another site'; row.getCell(1).font = grey; }
       if (k === 3 && clsCode(r.emp.class_id)){ row.getCell(1).value = clsCode(r.emp.class_id); row.getCell(1).font = grey; }
       DC.forEach((col, i) => {
         const c = row.getCell(col);
-        if (k === 0){ const v = (sp[i].reg + sp[i].ot + sp[i].pto + sp[i].guar) / 1440; c.value = { formula: `SUM(${col}${R+1}:${col}${R+TYPES.length-1})`, result: v }; c.font = { bold: true }; }
-        else c.value = [sp[i].reg, sp[i].ot, sp[i].pto, sp[i].guar][k - 1] / 1440;
+        if (k === 0){ const v = all(sp[i]) / 1440; c.value = { formula: `SUM(${col}${R+1}:${col}${R+TYPES.length-1})`, result: v }; c.font = { bold: true }; }
+        else c.value = parts(sp[i])[k - 1] / 1440;
         c.numFmt = TS.HM; c.alignment = { horizontal: 'right' };
-        const tot = sp[i].reg + sp[i].ot + sp[i].pto + sp[i].guar;
+        const tot = all(sp[i]);
         if (sp[i].pto) c.fill = fill(sp[i].hol ? TS.FILL.holiday : TS.FILL.off);
         else if (!tot && TS.REST_DAYS.includes(i)) c.fill = fill(TS.FILL.rest);
       });
-      const wk = sp.reduce((a, x) => a + (k === 0 ? x.reg + x.ot + x.pto + x.guar : [x.reg, x.ot, x.pto, x.guar][k - 1]), 0) / 1440; GT[k] += wk;
+      const wk = sp.reduce((a, x) => a + val(x, k), 0) / 1440; GT[k] += wk;
       const k1 = row.getCell('K'); k1.value = { formula: `SUM(D${R}:J${R})`, result: wk }; k1.numFmt = TS.HM; k1.font = { bold: true }; k1.alignment = { horizontal: 'right' };
       const l1 = row.getCell('L'); l1.value = { formula: `K${R}*24`, result: Rules.round2(wk * 24) }; l1.numFmt = TS.DEC; l1.alignment = { horizontal: 'right' }; if (k === 0) l1.font = { bold: true };
       for (let n = 1; n <= 18; n++) row.getCell(n).border = grid;
@@ -781,7 +798,7 @@ function buildTimesheet(wb, RV, who, opt = {}){
     if (k === 0){ const ns = people.filter(r => isSub(r.emp)).length; row.getCell(1).value = `TOTAL — ${people.length} ${opt.subs ? (people.length === 1 ? 'sub' : 'subs') : 'employees'}`; }
     row.getCell(3).value = t;
     DC.concat(['K']).forEach((col, i) => { const c = row.getCell(col);
-      const v = col === 'K' ? GT[k] : people.reduce((a, r) => { const x = tsSplit(r)[i]; return a + (k === 0 ? x.reg + x.ot + x.pto + x.guar : [x.reg, x.ot, x.pto, x.guar][k - 1]); }, 0) / 1440;
+      const v = col === 'K' ? GT[k] : people.reduce((a, r) => { const x = tsSplit(r)[i]; return a + val(x, k); }, 0) / 1440;
       c.value = { formula: `SUMIF($C$8:$C$${last},"${t}",${col}$8:${col}$${last})`, result: v }; c.numFmt = TS.HM; c.alignment = { horizontal: 'right' }; });
     const l1 = row.getCell('L'); l1.value = { formula: `K${R}*24`, result: Rules.round2(GT[k] * 24) }; l1.numFmt = TS.DEC; l1.alignment = { horizontal: 'right' };
     for (let n = 1; n <= 18; n++){ const c = row.getCell(n); c.font = { bold: true }; c.fill = fill(TS.FILL.head); c.border = grid; }
@@ -800,12 +817,12 @@ function addTable(wb, name, aoa){
 // builds the 4-tab workbook for the loaded week (used by Download Excel and by Close week, which archives it)
 function buildWorkbook(RV, closeInfo){
   const { site, ws, rows, days } = RV, tz = site.timezone;
-  const weekly = [['Employee','Emp #','Class','Pay Type','Site','Schedule','Week Start','Days','Hours Worked','Break Hrs Added','Adjustments','Worked Paid Hrs','PTO/Holiday Hrs','Guaranteed Hrs (straight)','Regular Hours','OT Hours (1.5x)','Total Paid Hrs','OT-Equivalent Hours','Flagged Days','Per Diem','Travel Site-to-Site Hrs','Travel Home-to-Site Hrs','Misc']];
-  rows.filter(r => !isSub(r.emp)).forEach(r => weekly.push([r.emp.name, r.emp.code, clsCode(r.emp.class_id), r.emp.pay_type === 'salary' ? 'Salary' : 'Hourly', site.name, r.week.salary ? 'Salary' : (r.sched||{}).name || '', ws, r.week.days, r.week.worked, r.week.breaks, r.week.adj, r.week.paid, r.week.pto, r.week.guar, r.week.reg, r.week.ot, r.week.total, r.week.otEquiv, r.week.flagged, '', r.week.ts2s || 0, r.week.th2s || 0, '']));
-  const daily = [['Employee','Emp #','Class','Company','Date','Day','Schedule','Punch In','Punch Out','Paid Start','Paid End','Lunch (min)','Hours Worked','Break Min Added','Adj Hours','PTO Hours','Guaranteed Hrs','Paid Hours (worked)','Travel Site-to-Site Hrs','Travel Home-to-Site Hrs','Flags']];
+  const weekly = [['Employee','Emp #','Class','Pay Type','Site','Schedule','Week Start','Days','Hours Worked','Break Hrs Added','Adjustments','Worked Paid Hrs','Vacation Hrs','Sick Hrs','Holiday Hrs','PTO Unassigned Hrs','Guaranteed Hrs (straight)','Regular Hours','OT Hours (1.5x)','Total Paid Hrs','OT-Equivalent Hours','Flagged Days','Per Diem','Travel Site-to-Site Hrs','Travel Home-to-Site Hrs','Misc']];
+  rows.filter(r => !isSub(r.emp)).forEach(r => weekly.push([r.emp.name, r.emp.code, clsCode(r.emp.class_id), r.emp.pay_type === 'salary' ? 'Salary' : 'Hourly', site.name, r.week.salary ? 'Salary' : (r.sched||{}).name || '', ws, r.week.days, r.week.worked, r.week.breaks, r.week.adj, r.week.paid, r.week.vac || 0, r.week.sick || 0, r.week.hol || 0, r.week.ptoU || 0, r.week.guar, r.week.reg, r.week.ot, r.week.total, r.week.otEquiv, r.week.flagged, '', r.week.ts2s || 0, r.week.th2s || 0, '']));
+  const daily = [['Employee','Emp #','Class','Company','Date','Day','Schedule','Punch In','Punch Out','Paid Start','Paid End','Lunch (min)','Hours Worked','Break Min Added','Adj Hours','Vacation Hrs','Sick Hrs','Holiday Hrs','PTO Unassigned Hrs','Guaranteed Hrs','Paid Hours (worked)','Travel Site-to-Site Hrs','Travel Home-to-Site Hrs','Flags']];
   const subDaily = [daily[0].slice()];
   rows.filter(r => !r.week.salary).forEach(r => r.days.forEach(d => { if (!d.punches.length && !d.pto && !d.adj && !d.guar && !d.ts2s && !d.th2s) return; const dn = new Date(d.dateKey + 'T12:00:00Z').toLocaleDateString('en-US', {weekday:'short', timeZone:'UTC'});
-    (isSub(r.emp) ? subDaily : daily).push([r.emp.name, r.emp.code, clsCode(r.emp.class_id), coOf(r.emp), d.dateKey, dn, (r.sched||{}).name || '', d.punchIn ? Rules.fmtTime(d.punchIn, tz) : '', d.punchOut ? Rules.fmtTime(d.punchOut, tz) : (d.autoClosed ? 'auto' : ''), d.paidStart ? Rules.fmtTime(d.paidStart, tz) : '', d.paidEnd ? Rules.fmtTime(d.paidEnd, tz) : '', d.lunchMin, d.worked, d.breakMin, d.adj, d.pto, d.guar || 0, d.paid, d.ts2s || 0, d.th2s || 0, d.flags.join('; ')]); }));
+    (isSub(r.emp) ? subDaily : daily).push([r.emp.name, r.emp.code, clsCode(r.emp.class_id), coOf(r.emp), d.dateKey, dn, (r.sched||{}).name || '', d.punchIn ? Rules.fmtTime(d.punchIn, tz) : '', d.punchOut ? Rules.fmtTime(d.punchOut, tz) : (d.autoClosed ? 'auto' : ''), d.paidStart ? Rules.fmtTime(d.paidStart, tz) : '', d.paidEnd ? Rules.fmtTime(d.paidEnd, tz) : '', d.lunchMin, d.worked, d.breakMin, d.adj, d.vac || 0, d.sick || 0, d.hol || 0, d.ptoU || 0, d.guar || 0, d.paid, d.ts2s || 0, d.th2s || 0, d.flags.join('; ')]); }));
   const pun = [['Employee','Emp #','Work date','Date','Time','Type','Method','Flag','Reviewed','Device','Timestamp (UTC)']];
   RV.punches.forEach(p => { const e = rows.find(r => r.emp.id === p.employee_id); pun.push([e ? e.emp.name : p.employee_id, e ? e.emp.code : '', Rules.workDate(p.ts, e ? e.sched : null, tz), Rules.dayKey(p.ts, tz), Rules.fmtTime(p.ts, tz), p.type, p.method, p.flag || '', p.reviewed ? 'Y' : '', p.device_id || '', p.ts]); });
   const wb = new ExcelJS.Workbook(); wb.creator = 'AIME Time Clock'; wb.calcProperties.fullCalcOnLoad = true;
@@ -819,7 +836,7 @@ function buildWorkbook(RV, closeInfo){
 }
 // totals per company: AIME's own crew first, then each sub company (same rules for everyone)
 function byCompany(rows){
-  const K = [['worked','Hours Worked'],['breaks','Break Hrs Added'],['adj','Adjustments'],['paid','Worked Paid Hrs'],['pto','PTO/Holiday Hrs'],['guar','Guaranteed Hrs (straight)'],['reg','Regular Hours'],['ot','OT Hours (1.5x)'],['total','Total Paid Hrs']];
+  const K = [['worked','Hours Worked'],['breaks','Break Hrs Added'],['adj','Adjustments'],['paid','Worked Paid Hrs'],['vac','Vacation Hrs'],['sick','Sick Hrs'],['hol','Holiday Hrs'],['ptoU','PTO Unassigned Hrs'],['guar','Guaranteed Hrs (straight)'],['reg','Regular Hours'],['ot','OT Hours (1.5x)'],['total','Total Paid Hrs']];
   const g = new Map(); rows.forEach(r => { const k = isSub(r.emp) ? 'Sub — ' + (r.emp.company || 'no company') : 'AIME (own crew)'; const x = g.get(k) || { n: 0 }; x.n++; K.forEach(([f]) => x[f] = Rules.round2((x[f] || 0) + (r.week[f] || 0))); g.set(k, x); });
   const keys = [...g.keys()].sort((a, b) => (a[0] === 'A' ? '' : a).localeCompare(b[0] === 'A' ? '' : b));
   const out = [['Company','People', ...K.map(k => k[1])]];
@@ -839,7 +856,7 @@ $('rvExport').onclick = async () => {
 // a per diem day: hourly = worked that day; salaried = punched in at this site that day (same rule as Billing)
 const pdDay = (r, d) => r.week.salary ? !!(r.salDays && r.salDays.has(d.dateKey)) : (d.worked || 0) > 0;
 function weekSummary(RV){
-  const keys = ['days','worked','breaks','adj','pto','guar','paid','reg','ot','total','otEquiv','ts2s','th2s','flagged'];
+  const keys = ['days','worked','breaks','adj','pto','vac','sick','hol','ptoU','guar','paid','reg','ot','total','otEquiv','ts2s','th2s','flagged'];
   const rows = RV.rows.map(r => Object.assign({ employee_id: r.emp.id, name: r.emp.name, code: r.emp.code || '', pay_type: r.emp.pay_type, company: r.emp.company || '', class: clsCode(r.emp.class_id), class_id: r.emp.class_id || null, salary: !!r.week.salary, daily: r.days.map(d => ({ d: d.dateKey, paid: Rules.round2(d.paid || 0), worked: Rules.round2(d.worked || 0), pd: pdDay(r, d) })), pd_days: r.days.filter(d => pdDay(r, d)).length, schedule: r.week.salary ? 'Salary' : (r.sched || {}).name || '', other_site: r.emp.site_id !== RV.site.id },
     Object.fromEntries(keys.map(k => [k, Rules.round2(r.week[k] || 0)]))));
   const crew = rows.filter(x => x.pay_type !== 'sub'), subs = rows.filter(x => x.pay_type === 'sub');
@@ -1078,7 +1095,7 @@ function renderArchive(){
   $('arTable').querySelectorAll('[data-aro]').forEach(b => b.onclick = () => { const c = AR[+b.dataset.aro]; if (!siteById(c.site_id)){ toast('You no longer have access to that site.'); return; } showView('review'); $('rvSite').value = c.site_id; $('rvDate').value = c.week_start; loadWeek(); });
   $('arTable').querySelectorAll('[data-arv]').forEach(b => b.onclick = () => { const c = AR[+b.dataset.arv], s = c.summary || {}, rows = [...(s.rows || [])].sort((a, b) => a.name.localeCompare(b.name));
     const m = document.createElement('div'); m.className = 'modal';
-    m.innerHTML = `<div class="box wide"><h2>${esc(s.site || '')} — week of ${c.week_start}</h2><div class="note">As closed ${esc(fmtWhen(c.closed_at))} by ${esc(c.closed_by_name || '?')}${c.reopened_at ? ' · later reopened' : ''}.</div><div class="tableWrap"><table><tr><th>Employee</th><th>#</th><th>Class</th><th>Schedule</th><th class="n">Worked</th><th class="n">Breaks</th><th class="n">Adj</th><th class="n">Regular</th><th class="n">OT</th><th class="n">PTO</th><th class="n">Guar</th><th class="n">Total</th><th class="n">Travel S→S</th><th class="n">Travel H→S</th></tr>${rows.map(r => `<tr><td>${esc(r.name)}${r.pay_type === 'sub' ? subBadge(r) : ''}</td><td>${esc(r.code)}</td><td class="code">${esc(r.class || '')}</td><td>${esc(r.schedule)}</td><td class="n">${r.worked}</td><td class="n">${r.breaks}</td><td class="n">${r.adj || '-'}</td><td class="n">${r.reg}</td><td class="n">${r.ot || '-'}</td><td class="n">${r.pto || '-'}</td><td class="n">${r.guar || '-'}</td><td class="n"><b>${r.total}</b></td><td class="n">${r.ts2s || '-'}</td><td class="n">${r.th2s || '-'}</td></tr>`).join('')}<tr><th colspan="4">Total — ${(s.totals || {}).employees || 0} employees${(s.totals || {}).subs ? ` <span class="note">(${s.totals.subs} subs, ${s.totals.subs_total} hrs, not included)</span>` : ''}</th>${['worked','breaks','adj','reg','ot','pto','guar','total','ts2s','th2s'].map(k => `<th class="n">${(s.totals || {})[k] ?? ''}</th>`).join('')}</tr></table></div><div class="row" style="justify-content:flex-end"><button class="btn ghost" data-x>Close</button></div></div>`;
+    m.innerHTML = `<div class="box wide"><h2>${esc(s.site || '')} — week of ${c.week_start}</h2><div class="note">As closed ${esc(fmtWhen(c.closed_at))} by ${esc(c.closed_by_name || '?')}${c.reopened_at ? ' · later reopened' : ''}.</div><div class="tableWrap"><table><tr><th>Employee</th><th>#</th><th>Class</th><th>Schedule</th><th class="n">Worked</th><th class="n">Breaks</th><th class="n">Adj</th><th class="n">Regular</th><th class="n">OT</th><th class="n">PTO</th><th class="n">Guar</th><th class="n">Total</th><th class="n">Travel S→S</th><th class="n">Travel H→S</th></tr>${rows.map(r => `<tr><td>${esc(r.name)}${r.pay_type === 'sub' ? subBadge(r) : ''}</td><td>${esc(r.code)}</td><td class="code">${esc(r.class || '')}</td><td>${esc(r.schedule)}</td><td class="n">${r.worked}</td><td class="n">${r.breaks}</td><td class="n">${r.adj || '-'}</td><td class="n">${r.reg}</td><td class="n">${r.ot || '-'}</td><td class="n">${ptoCell(r)}</td><td class="n">${r.guar || '-'}</td><td class="n"><b>${r.total}</b></td><td class="n">${r.ts2s || '-'}</td><td class="n">${r.th2s || '-'}</td></tr>`).join('')}<tr><th colspan="4">Total — ${(s.totals || {}).employees || 0} employees${(s.totals || {}).subs ? ` <span class="note">(${s.totals.subs} subs, ${s.totals.subs_total} hrs, not included)</span>` : ''}</th>${['worked','breaks','adj','reg','ot','pto','guar','total','ts2s','th2s'].map(k => `<th class="n">${(s.totals || {})[k] ?? ''}</th>`).join('')}</tr></table></div><div class="row" style="justify-content:flex-end"><button class="btn ghost" data-x>Close</button></div></div>`;
     document.body.appendChild(m); m.querySelector('[data-x]').onclick = () => m.remove(); m.onclick = e => { if (e.target === m) m.remove(); }; });
 }
 function renderArchiveEmp(){
@@ -1089,18 +1106,18 @@ function renderArchiveEmp(){
   hits.sort((a, b) => a.r.name.localeCompare(b.r.name) || b.c.week_start.localeCompare(a.c.week_start));
   $('arEmpXls').disabled = !hits.length;
   const sum = k => Rules.round2(hits.reduce((a, h) => a + (h.r[k] || 0), 0)), people = new Set(hits.map(h => h.r.employee_id)).size;
-  $('arEmpTable').innerHTML = `<tr><th>Employee</th><th>Week of</th><th>Site</th><th>Class</th><th class="n">Days</th><th class="n">Regular</th><th class="n">OT</th><th class="n">PTO</th><th class="n">Total paid</th></tr>` + hits.slice(0, 500).map(({ c, r }) => `<tr><td><b>${esc(r.name)}</b> <span class="note">#${esc(r.code)}</span>${r.pay_type === 'sub' ? subBadge(r) : ''}</td><td>${c.week_start}</td><td>${esc((c.summary || {}).site || '')}</td><td class="code">${esc(r.class || '')}</td><td class="n">${r.days}</td><td class="n">${r.reg}</td><td class="n">${r.ot || '-'}</td><td class="n">${r.pto || '-'}</td><td class="n"><b>${r.total}</b></td></tr>`).join('') +
+  $('arEmpTable').innerHTML = `<tr><th>Employee</th><th>Week of</th><th>Site</th><th>Class</th><th class="n">Days</th><th class="n">Regular</th><th class="n">OT</th><th class="n">PTO</th><th class="n">Total paid</th></tr>` + hits.slice(0, 500).map(({ c, r }) => `<tr><td><b>${esc(r.name)}</b> <span class="note">#${esc(r.code)}</span>${r.pay_type === 'sub' ? subBadge(r) : ''}</td><td>${c.week_start}</td><td>${esc((c.summary || {}).site || '')}</td><td class="code">${esc(r.class || '')}</td><td class="n">${r.days}</td><td class="n">${r.reg}</td><td class="n">${r.ot || '-'}</td><td class="n">${ptoCell(r)}</td><td class="n"><b>${r.total}</b></td></tr>`).join('') +
     (hits.length ? `<tr><th colspan="4">Total — ${people} ${people === 1 ? 'person' : 'people'}, ${hits.length} person-weeks${hits.length > 500 ? ' (first 500 rows shown)' : ''}</th><th class="n">${sum('days')}</th><th class="n">${sum('reg')}</th><th class="n">${sum('ot')}</th><th class="n">${sum('pto')}</th><th class="n">${sum('total')}</th></tr>` : '<tr><td class="note" colspan="9">No matches in the closed weeks listed above.</td></tr>');
 }
 $('arEmpXls').onclick = async () => {
   if (!AR_HITS.length) return;
   const q = $('arEmp').value.trim(), tr = $('arClass').value, R = AR_RANGE;
-  const keys = [['days','Days'],['worked','Hours Worked'],['breaks','Break Hrs Added'],['adj','Adjustments'],['reg','Regular Hours'],['ot','OT Hours (1.5x)'],['pto','PTO/Holiday Hrs'],['guar','Guaranteed Hrs (straight)'],['total','Total Paid Hrs'],['otEquiv','OT-Equivalent Hours'],['ts2s','Travel Site-to-Site Hrs'],['th2s','Travel Home-to-Site Hrs']];
+  const keys = [['days','Days'],['worked','Hours Worked'],['breaks','Break Hrs Added'],['adj','Adjustments'],['reg','Regular Hours'],['ot','OT Hours (1.5x)'],['vac','Vacation Hrs'],['sick','Sick Hrs'],['hol','Holiday Hrs'],['ptoU','PTO Unassigned Hrs'],['guar','Guaranteed Hrs (straight)'],['total','Total Paid Hrs'],['otEquiv','OT-Equivalent Hours'],['ts2s','Travel Site-to-Site Hrs'],['th2s','Travel Home-to-Site Hrs']];
   // per person totals
   const by = new Map(); AR_HITS.forEach(({ c, r }) => { const x = by.get(r.employee_id) || { name: r.name, code: r.code, co: r.pay_type === 'sub' ? (r.company || '(no company)') : '', cls: r.class || '', weeks: 0, sites: new Set(), first: c.week_start, last: c.week_start };
     x.weeks++; x.sites.add((c.summary || {}).site || ''); x.cls = x.last <= c.week_start ? (r.class || '') : x.cls;
     if (c.week_start < x.first) x.first = c.week_start; if (c.week_start > x.last) x.last = c.week_start;
-    keys.forEach(([k]) => x[k] = Rules.round2((x[k] || 0) + (r[k] || 0))); by.set(r.employee_id, x); });
+    const rn = ptoNorm(r); keys.forEach(([k]) => x[k] = Rules.round2((x[k] || 0) + (rn[k] || 0))); by.set(r.employee_id, x); });
   const people = [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
   const wb = new ExcelJS.Workbook(); wb.creator = 'AIME Time Clock';
   const sum = wb.addWorksheet('Summary');
@@ -1112,7 +1129,7 @@ $('arEmpXls').onclick = async () => {
   if (people.length > 1){ const tr2 = sum.getRow(6 + people.length); tr2.getCell(1).value = `TOTAL — ${people.length} people`; for (let i = 0; i <= keys.length; i++){ const col = 6 + i, L = sum.getColumn(col).letter; tr2.getCell(col).value = { formula: `SUM(${L}6:${L}${5 + people.length})`, result: i ? Rules.round2(people.reduce((a, x) => a + (x[keys[i-1][0]] || 0), 0)) : people.reduce((a, x) => a + x.weeks, 0) }; } tr2.font = { bold: true }; }
   sum.views = [{ state: 'frozen', ySplit: 5 }]; head.forEach((h, i) => sum.getColumn(i + 1).width = i === 0 ? 24 : i === 4 ? 18 : Math.max(10, h.length + 2));
   const hist = [['Employee','Emp #','Company (subs)','Week of','Site','Class','Schedule', ...keys.map(k => k[1]), 'Closed by', 'Closed on']];
-  AR_HITS.forEach(({ c, r }) => hist.push([r.name, r.code, r.pay_type === 'sub' ? (r.company || '(no company)') : '', c.week_start, (c.summary || {}).site || '', r.class || '', r.schedule, ...keys.map(([k]) => r[k] || 0), c.closed_by_name || '', fmtWhen(c.closed_at)]));
+  AR_HITS.forEach(({ c, r }) => hist.push([r.name, r.code, r.pay_type === 'sub' ? (r.company || '(no company)') : '', c.week_start, (c.summary || {}).site || '', r.class || '', r.schedule, ...keys.map(([k]) => ptoNorm(r)[k] || 0), c.closed_by_name || '', fmtWhen(c.closed_at)]));
   addTable(wb, 'Week by week', hist);
   const buf = await wb.xlsx.writeBuffer();
   const who = people.length === 1 ? people[0].name.replace(/\W+/g, '_') : (tr ? 'Class_' + tr : 'Employees').replace(/\W+/g, '_');
@@ -1631,7 +1648,7 @@ async function loadAudit(){
   renderAudit();
 }
 const friendly = a => ({punch_edited:'Punch time changed', punch_added:'Punch added', punch_removed:'Punch deleted', punch_reviewed:'Flagged punch confirmed', face_learned:'Face sample learned', site_photo_settings:'Face check settings', punch_reassigned:'Punch reassigned', day_adjustment:'Time approved / adjusted', late_left_unpaid:'Late out left unpaid', employee_assigned:'Employee assigned', employee_added:'Employee added', employee_edited:'Employee edited', enroll:'Face enrolled', face_removed:'Face data removed', schedule_changed:'Schedule changed', schedule_added:'Schedule added', schedule_edited:'Schedule edited', schedule_deleted:'Schedule deleted', site_settings:'Site settings', user_created:'User created', user_edited:'User edited', user_deleted:'User deleted', user_sites:'User sites changed', pin_set:'PIN set', password_changed:'Changed own password', password_set:'Password set by admin', billing_access_added:'Billing access given', billing_access_removed:'Billing access removed', user_disabled:'User disabled', user_enabled:'User enabled', kiosk_supervisor_open:'Supervisor opened kiosk', week_closed:'Pay week closed', week_reopened:'Pay week reopened', employees_classified:'Class set', classification_added:'Class code added', classification_edited:'Class code changed'}[a] || a);
-const fmtVal = v => { if (v == null) return ''; if (typeof v !== 'object') return String(v); const keep = ['ts','type','adj_hours','pto_hours','approved_late','late_unpaid','site_id','schedule_id','name','code','pay_type','company','active','role','display_name','lockout_min','grace_min','auto_deduct_min','auto_deduct_after_h','shots','to','class_id','description','count','names','employees','total','ot','closed_at']; return Object.entries(v).filter(([k]) => keep.includes(k)).map(([k,x]) => `${k === 'class_id' ? 'class' : k}: ${k === 'ts' || k === 'closed_at' ? new Date(x).toLocaleString() : k === 'site_id' ? (siteById(x)||{}).name || x : k === 'schedule_id' || k === 'to' ? (schedById(x)||{}).name || x : k === 'class_id' ? (x ? clsCode(x) || x : '(none)') : x}`).join(', '); };
+const fmtVal = v => { if (v == null) return ''; if (typeof v !== 'object') return String(v); const keep = ['ts','type','adj_hours','pto_hours','pto_type','approved_late','late_unpaid','site_id','schedule_id','name','code','pay_type','company','active','role','display_name','lockout_min','grace_min','auto_deduct_min','auto_deduct_after_h','shots','to','class_id','description','count','names','employees','total','ot','closed_at']; return Object.entries(v).filter(([k]) => keep.includes(k)).map(([k,x]) => `${k === 'class_id' ? 'class' : k}: ${k === 'ts' || k === 'closed_at' ? new Date(x).toLocaleString() : k === 'site_id' ? (siteById(x)||{}).name || x : k === 'schedule_id' || k === 'to' ? (schedById(x)||{}).name || x : k === 'class_id' ? (x ? clsCode(x) || x : '(none)') : x}`).join(', '); };
 function renderAudit(){
   const q = $('auQ').value.trim().toLowerCase();
   const list = AU.filter(r => !q || [r.actor_name, r.action, friendly(r.action), r.target_name, r.note].join(' ').toLowerCase().includes(q));
